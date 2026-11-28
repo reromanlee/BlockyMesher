@@ -1,7 +1,12 @@
+using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Linq;
 using NUnit.Framework;
+using reromanlee.BlockyMesher.Common.Coordinates;
+using reromanlee.BlockyMesher.Contracts;
 using reromanlee.BlockyMesher.Generation;
+using reromanlee.BlockyMesher.Meshing;
 using reromanlee.BlockyMesher.Storage;
 using Unity.Collections;
 using Unity.Jobs;
@@ -13,60 +18,65 @@ namespace reromanlee.BlockyMesher.Tests
 {
     public class WorldTests
     {
-        const int Height = 64;
+        private const int WorldHeightBlocks = 64;
 
-        TestBlocks blocks;
-        NoiseTerrainStep terrain;
-        TerrainGenerator generator;
-        GameObject world;
-        GameObject player;
-        Landscape landscape;
-        LandscapeStreamer streamer;
+        private TestBlocks _blocks;
+        private NoiseTerrainStep _terrain;
+        private TerrainGenerator _generator;
+        private GameObject _world;
+        private GameObject _player;
+        private Landscape _landscape;
+        private LandscapeStreamer _streamer;
 
         [SetUp]
         public void SetUp()
         {
-            blocks = new TestBlocks();
-            terrain = blocks.Create<NoiseTerrainStep>();
-            terrain.surface = blocks.Registry.blocks.First(block => block.id == Dirt);
-            terrain.subsurface = terrain.surface;
-            terrain.stone = blocks.Registry.blocks.First(block => block.id == Stone);
-            terrain.baseHeight = 24;
-            terrain.amplitude = 6;
-            generator = blocks.Create<TerrainGenerator>();
-            generator.steps = new GenerationStep[] { terrain };
-            generator.seed = 7;
+            _blocks = new TestBlocks();
+            _terrain = _blocks.Create<NoiseTerrainStep>();
+            _terrain.surfaceBlock = _blocks.Registry.blocks.First(block => block.id == Dirt);
+            _terrain.subsurfaceBlock = _terrain.surfaceBlock;
+            _terrain.stoneBlock = _blocks.Registry.blocks.First(block => block.id == Stone);
+            _terrain.baseHeightBlocks = 24;
+            _terrain.amplitudeBlocks = 6f;
 
-            world = new GameObject("World");
-            landscape = world.AddComponent<Landscape>();
-            landscape.Registry = blocks.Registry;
-            landscape.SectionsPerColumn = Height / Section.Size;
-            landscape.SolidBelowWorld = true;
-            streamer = world.AddComponent<LandscapeStreamer>();
-            streamer.Generator = generator;
-            streamer.ViewRadius = 2;
-            player = new GameObject("Player");
-            player.transform.position = new Vector3(8, 40, 8);
-            streamer.FocusPoints.Add(player.transform);
-            streamer.Attach();
+            _generator = _blocks.Create<TerrainGenerator>();
+            _generator.steps = new GenerationStep[] { _terrain };
+            _generator.seed = 7;
+
+            _world = new GameObject("World");
+            _landscape = _world.AddComponent<Landscape>();
+            _landscape.Registry = _blocks.Registry;
+            _landscape.SectionsPerColumn = WorldHeightBlocks / SectionGrid.Size;
+            _landscape.IsSolidBelowWorld = true;
+
+            _streamer = _world.AddComponent<LandscapeStreamer>();
+            _streamer.Generator = _generator;
+            _streamer.ViewRadiusColumns = 2;
+
+            _player = new GameObject("Player");
+            _player.transform.position = new Vector3(8f, 40f, 8f);
+            _streamer.FocusPoints.Add(_player.transform);
+            _streamer.Attach();
         }
 
         [TearDown]
         public void TearDown()
         {
-            streamer.Detach();
-            Object.DestroyImmediate(world);
-            Object.DestroyImmediate(player);
-            blocks.Dispose();
+            _streamer.Detach();
+            UnityEngine.Object.DestroyImmediate(_world);
+            UnityEngine.Object.DestroyImmediate(_player);
+            _blocks.Dispose();
         }
 
-        ushort[] Generate(int2 column, uint seed)
+        private ushort[] Generate(int2 column, uint seed)
         {
-            generator.seed = seed;
-            using var buffer = new NativeArray<ushort>(Height * Section.Area, Allocator.TempJob);
-            JobHandle cleared = new ClearBlocksJob { Blocks = buffer }.Schedule();
-            generator.Schedule(new ColumnContext { Position = column, Height = Height }, buffer, cleared).Complete();
-            return buffer.ToArray();
+            _generator.seed = seed;
+            using (var buffer = new NativeArray<ushort>(WorldHeightBlocks * SectionGrid.Area, Allocator.TempJob))
+            {
+                JobHandle cleared = new ClearBlocksJob { Blocks = buffer }.Schedule();
+                _generator.Schedule(new ColumnContext { Position = column, HeightBlocks = WorldHeightBlocks }, buffer, cleared).Complete();
+                return buffer.ToArray();
+            }
         }
 
         [Test]
@@ -80,17 +90,22 @@ namespace reromanlee.BlockyMesher.Tests
         [Test]
         public void TerrainIsLayeredUnderOpenSky()
         {
-            terrain.subsurface = blocks.Registry.blocks.First(block => block.id == Leaves);
+            _terrain.subsurfaceBlock = _blocks.Registry.blocks.First(block => block.id == Leaves);
             ushort[] column = Generate(new int2(0, 0), 7);
             for (int z = 0; z < 16; z += 5)
-            for (int x = 0; x < 16; x += 5)
             {
-                int top = Height - 1;
-                while (column[ColumnContext.Index(x, top, z)] == Air) top--;
-                Assert.That(top, Is.InRange(24 - 6, 24 + 6), "within the hills' amplitude");
-                Assert.AreEqual(Dirt, column[ColumnContext.Index(x, top, z)], "surface");
-                Assert.AreEqual(Leaves, column[ColumnContext.Index(x, top - 1, z)], "subsurface");
-                Assert.AreEqual(Stone, column[ColumnContext.Index(x, top - 5, z)], "stone");
+                for (int x = 0; x < 16; x += 5)
+                {
+                    int top = WorldHeightBlocks - 1;
+                    while (column[ColumnContext.Index(x, top, z)] == Air)
+                    {
+                        top--;
+                    }
+                    Assert.That(top, Is.InRange(24 - 6, 24 + 6));
+                    Assert.AreEqual(Dirt, column[ColumnContext.Index(x, top, z)]);
+                    Assert.AreEqual(Leaves, column[ColumnContext.Index(x, top - 1, z)]);
+                    Assert.AreEqual(Stone, column[ColumnContext.Index(x, top - 5, z)]);
+                }
             }
         }
 
@@ -98,141 +113,187 @@ namespace reromanlee.BlockyMesher.Tests
         public void ColumnSummaryFindsUniformSectionsAndTheSky()
         {
             ushort[] generated = Generate(new int2(1, 1), 7);
-            using var blocksArray = new NativeArray<ushort>(generated, Allocator.TempJob);
-            using var uniformIds = new NativeArray<int>(Height / Section.Size, Allocator.TempJob);
-            using var skyStart = new NativeArray<ushort>(Section.Area, Allocator.TempJob);
-            new ColumnSummaryJob
+            using (var blocksArray = new NativeArray<ushort>(generated, Allocator.TempJob))
+            using (var uniformIds = new NativeArray<int>(WorldHeightBlocks / SectionGrid.Size, Allocator.TempJob))
+            using (var skyStart = new NativeArray<ushort>(SectionGrid.Area, Allocator.TempJob))
             {
-                Blocks = blocksArray,
-                BlockInfos = blocks.Table.Blocks,
-                SectionCount = Height / Section.Size,
-                UniformIds = uniformIds,
-                SkyStart = skyStart,
-            }.Schedule().Complete();
+                new ColumnSummaryJob
+                {
+                    Blocks = blocksArray,
+                    BlockDescriptors = _blocks.Table.Blocks,
+                    SectionCount = WorldHeightBlocks / SectionGrid.Size,
+                    UniformIds = uniformIds,
+                    SkyStartY = skyStart,
+                }.Schedule().Complete();
 
-            Assert.AreEqual(Air, uniformIds[3], "the top section is all sky");
-            Assert.AreEqual(-1, uniformIds[1], "the surface runs through section 1");
-            int top = Height - 1;
-            while (generated[ColumnContext.Index(0, top, 0)] == Air) top--;
-            Assert.AreEqual(top + 1, skyStart[0]);
+                Assert.AreEqual(Air, uniformIds[3]);
+                Assert.AreEqual(-1, uniformIds[1]);
+                int top = WorldHeightBlocks - 1;
+                while (generated[ColumnContext.Index(0, top, 0)] == Air)
+                {
+                    top--;
+                }
+                Assert.AreEqual(top + 1, skyStart[0]);
+            }
         }
 
         [Test]
         public void StreamingLoadsTheColumnsAroundThePlayer()
         {
-            streamer.LoadEverything();
+            _streamer.LoadEverything();
             int expected = 0;
             for (int z = -6; z <= 6; z++)
-            for (int x = -6; x <= 6; x++)
-                if (math.distance(new float2(x + 0.5f, z + 0.5f), new float2(0.5f, 0.5f)) <= 2 + 1.5f) expected++;
-            Assert.AreEqual(expected, streamer.LoadedColumnCount);
+            {
+                for (int x = -6; x <= 6; x++)
+                {
+                    if (math.distance(new float2(x + 0.5f, z + 0.5f), new float2(0.5f, 0.5f)) <= 2f + 1.5f)
+                    {
+                        expected++;
+                    }
+                }
+            }
+            Assert.AreEqual(expected, _streamer.LoadedColumnCount);
 
-            foreach (SectionObject section in landscape.Builder.Objects)
-                Assert.LessOrEqual(math.distance((float2)section.Position.xz + 0.5f, new float2(0.5f, 0.5f)), 2, "only columns in view radius get meshes");
-            Assert.Greater(landscape.Builder.Objects.Count, 0);
+            foreach (SectionObject section in _landscape.Scheduler.Objects)
+            {
+                Assert.LessOrEqual(math.distance((float2)section.Position.xz + 0.5f, new float2(0.5f, 0.5f)), 2f);
+            }
+            Assert.Greater(_landscape.Scheduler.Objects.Count, 0);
+        }
+
+        [Test]
+        public void SteadyStateStreamingTickAllocatesZeroManagedBytes()
+        {
+            _streamer.LoadEverything();
+            // Warm up tick state once everything is loaded.
+            _streamer.Tick();
+            _landscape.Scheduler.Update();
+            _landscape.Scheduler.LateUpdate();
+
+            long allocatedBefore = GC.GetAllocatedBytesForCurrentThread();
+            for (int frame = 0; frame < 10; frame++)
+            {
+                _streamer.Tick();
+                _landscape.Scheduler.Update();
+                _landscape.Scheduler.LateUpdate();
+            }
+            long allocatedBytes = GC.GetAllocatedBytesForCurrentThread() - allocatedBefore;
+            Assert.AreEqual(0L, allocatedBytes, "steady-state tick and scheduler update must allocate 0 B on the managed heap");
         }
 
         [Test]
         public void TerrainKeepsUpWithAMovingPlayer()
         {
-            streamer.LoadEverything();
-            // Half a column at a time, so columns that loaded while still too far to show come into view.
+            _streamer.LoadEverything();
             for (int step = 1; step <= 8; step++)
             {
-                player.transform.position = new Vector3(8 + step * 8, 40, 8);
-                streamer.LoadEverything();
+                _player.transform.position = new Vector3(8f + step * 8f, 40f, 8f);
+                _streamer.LoadEverything();
             }
 
-            var shown = new HashSet<int2>(landscape.Builder.Objects.Select(section => section.Position.xz));
+            var shown = new HashSet<int2>(_landscape.Scheduler.Objects.Select(section => section.Position.xz));
             var columns = new List<int2>();
             for (int z = -6; z <= 6; z++)
-            for (int x = -2; x <= 10; x++)
-                columns.Add(new int2(x, z));
-            float Distance(int2 column) => math.distance(((float2)column + 0.5f) * Section.Size, new float2(72, 8)) / Section.Size;
+            {
+                for (int x = -2; x <= 10; x++)
+                {
+                    columns.Add(new int2(x, z));
+                }
+            }
+            float Distance(int2 column) => math.distance(((float2)column + 0.5f) * SectionGrid.Size, new float2(72f, 8f)) / SectionGrid.Size;
 
-            foreach (int2 column in columns.Where(column => Distance(column) <= 2))
+            foreach (int2 column in columns.Where(column => Distance(column) <= 2f))
+            {
                 Assert.IsTrue(shown.Contains(column), $"column {column} is in view but shows nothing");
+            }
             foreach (int2 column in columns.Where(column => Distance(column) > 2.5f))
+            {
                 Assert.IsFalse(shown.Contains(column), $"column {column} is out of view but still shows");
+            }
         }
 
         [Test]
         public void TheLandscapeCanShutDownWhileColumnsAreGenerating()
         {
-            streamer.Tick();
-            Assume.That(streamer.GeneratingCount, Is.GreaterThan(0), "needs worker threads to have jobs in flight");
-            landscape.enabled = false;
-            Assert.AreEqual(0, streamer.GeneratingCount);
+            _streamer.Tick();
+            Assume.That(_streamer.GeneratingCount, Is.GreaterThan(0), "needs worker threads to have jobs in flight");
+            _landscape.enabled = false;
+            Assert.AreEqual(0, _streamer.GeneratingCount);
 
-            landscape.enabled = true;
-            streamer.LoadEverything();
-            Assert.Greater(streamer.LoadedColumnCount, 0);
+            _landscape.enabled = true;
+            _streamer.LoadEverything();
+            Assert.Greater(_streamer.LoadedColumnCount, 0);
         }
 
         [Test]
         public void EditsSurviveLeavingAndComingBack()
         {
-            streamer.LoadEverything();
+            _streamer.LoadEverything();
             var edited = new Vector3Int(3, 50, 3);
-            Assert.IsTrue(landscape.SetBlock(edited, Glass));
+            Assert.IsTrue(_landscape.SetBlock(edited, Glass));
 
-            player.transform.position = new Vector3(2000, 40, 8);
-            streamer.LoadEverything();
-            Assert.IsFalse(streamer.IsLoaded(new Vector3(3, 0, 3)), "the column was unloaded");
-            Assert.AreEqual(Air, landscape.GetBlock(edited));
+            _player.transform.position = new Vector3(2000f, 40f, 8f);
+            _streamer.LoadEverything();
+            Assert.IsFalse(_streamer.IsLoaded(new Vector3(3f, 0f, 3f)));
+            Assert.AreEqual(Air, _landscape.GetBlock(edited));
 
-            player.transform.position = new Vector3(8, 40, 8);
-            streamer.LoadEverything();
-            Assert.AreEqual(Glass, landscape.GetBlock(edited));
+            _player.transform.position = new Vector3(8f, 40f, 8f);
+            _streamer.LoadEverything();
+            Assert.AreEqual(Glass, _landscape.GetBlock(edited));
         }
 
         [Test]
         public void EditsOutsideLoadedColumnsAreIgnored()
         {
-            streamer.LoadEverything();
-            Assert.IsFalse(landscape.SetBlock(new Vector3Int(5000, 30, 0), Stone));
+            _streamer.LoadEverything();
+            Assert.IsFalse(_landscape.SetBlock(new Vector3Int(5000, 30, 0), Stone));
         }
 
         [Test]
         public void ReshapedSectionsAreKeptAsCompressedCopies()
         {
-            streamer.LoadEverything();
-            landscape.Fill(new BoundsInt(0, 16, 0, 16, 16, 16), Glass);
-            landscape.SetBlock(new Vector3Int(20, 40, 3), Stone);
+            _streamer.LoadEverything();
+            _landscape.Fill(new BoundsInt(0, 16, 0, 16, 16, 16), Glass);
+            _landscape.SetBlock(new Vector3Int(20, 40, 3), Stone);
 
-            player.transform.position = new Vector3(2000, 40, 8);
-            streamer.LoadEverything();
-            Assert.IsTrue(streamer.Edits.IsKeptAsCopy(new int3(0, 1, 0)));
-            Assert.IsFalse(streamer.Edits.IsKeptAsCopy(new int3(1, 2, 0)), "a single edit stays a list entry");
-            Assert.Less(streamer.EditBytes, 1024, "a uniform section compresses to almost nothing");
+            _player.transform.position = new Vector3(2000f, 40f, 8f);
+            _streamer.LoadEverything();
+            Assert.IsTrue(_streamer.EditJournal.IsKeptAsCopy(new int3(0, 1, 0)));
+            Assert.IsFalse(_streamer.EditJournal.IsKeptAsCopy(new int3(1, 2, 0)));
+            Assert.Less(_streamer.EditBytes, 1024);
         }
 
         [Test]
-        public void SavedEditsLoadBack()
+        public void SavedEditsLoadBackAndCorruptLoadPreservesExistingEdits()
         {
-            streamer.LoadEverything();
+            _streamer.LoadEverything();
             var edited = new Vector3Int(4, 45, 4);
-            landscape.SetBlock(edited, RedLamp);
-            landscape.Fill(new BoundsInt(-8, 40, -8, 3, 3, 3), Glass);
-            byte[] saved = streamer.SaveEdits();
+            _landscape.SetBlock(edited, RedLamp);
+            _landscape.Fill(new BoundsInt(-8, 40, -8, 3, 3, 3), Glass);
+            byte[] saved = _streamer.SaveEdits();
 
-            streamer.ClearEdits();
-            streamer.LoadEverything();
-            Assert.AreEqual(Air, landscape.GetBlock(edited));
+            _streamer.ClearEdits();
+            _streamer.LoadEverything();
+            Assert.AreEqual(Air, _landscape.GetBlock(edited));
 
-            streamer.LoadEdits(saved);
-            streamer.LoadEverything();
-            Assert.AreEqual(RedLamp, landscape.GetBlock(edited));
-            Assert.AreEqual(Glass, landscape.GetBlock(new Vector3Int(-7, 41, -7)));
+            _streamer.LoadEdits(saved);
+            _streamer.LoadEverything();
+            Assert.AreEqual(RedLamp, _landscape.GetBlock(edited));
+            Assert.AreEqual(Glass, _landscape.GetBlock(new Vector3Int(-7, 41, -7)));
+
+            byte[] corrupt = (byte[])saved.Clone();
+            corrupt[corrupt.Length - 1] ^= 0x55;
+            Assert.Throws<InvalidDataException>(() => _streamer.LoadEdits(corrupt));
+            Assert.AreEqual(RedLamp, _landscape.GetBlock(edited));
         }
 
         [Test]
         public void CollidersOnlyNearThePlayer()
         {
-            landscape.Colliders = ColliderMode.Boxes;
-            streamer.PhysicsRadius = 0;
-            streamer.LoadEverything();
-            foreach (SectionObject section in landscape.Builder.Objects)
+            _landscape.ColliderMode = ColliderMode.Boxes;
+            _streamer.PhysicsRadiusColumns = 0;
+            _streamer.LoadEverything();
+            foreach (SectionObject section in _landscape.Scheduler.Objects)
             {
                 bool hasColliders = section.GameObject.GetComponents<BoxCollider>().Any(box => box.enabled);
                 Assert.AreEqual(section.Position.x == 0 && section.Position.z == 0, hasColliders, $"section {section.Position}");

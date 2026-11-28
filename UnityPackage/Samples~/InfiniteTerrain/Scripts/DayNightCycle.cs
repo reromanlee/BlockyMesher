@@ -1,55 +1,80 @@
+using reromanlee.BlockyMesher.Rendering;
 using UnityEngine;
-using UnityEngine.InputSystem;
 
 namespace reromanlee.BlockyMesher.Samples
 {
     /// <summary>
-    /// Press T to let the sun set and rise. Vertices only store how much sky they see, so this
-    /// changes a single shader color and never rebuilds a mesh. F1 shows or hides the stats.
+    /// Press T to cycle daylight. Vertices store skylight exposure directly, so changing the global
+    /// skylight color updates every section without rebuilding meshes. Press F1 to toggle metrics.
     /// </summary>
     public sealed class DayNightCycle : MonoBehaviour
     {
-        [SerializeField] Camera sceneCamera;
-        [SerializeField] LandscapeStatsOverlay stats;
-        [SerializeField, Min(1)] float secondsPerDay = 40;
+        [SerializeField] private Camera sceneCamera;
+        [SerializeField] private LandscapeMetricsOverlay stats;
+        [SerializeField, Min(1f)] private float secondsPerDay = 40f;
 
-        static readonly Color DayLight = new(1f, 0.97f, 0.9f);
-        static readonly Color DuskLight = new(1f, 0.55f, 0.35f);
-        static readonly Color NightLight = new(0.14f, 0.16f, 0.3f);
-        static readonly Color DaySky = new(0.55f, 0.72f, 0.95f);
-        static readonly Color DuskSky = new(0.85f, 0.5f, 0.4f);
-        static readonly Color NightSky = new(0.03f, 0.04f, 0.1f);
+        private static readonly Color DayLight = new Color(1f, 0.97f, 0.9f);
+        private static readonly Color DuskLight = new Color(1f, 0.55f, 0.35f);
+        private static readonly Color NightLight = new Color(0.14f, 0.16f, 0.3f);
+        private static readonly Color DaySky = new Color(0.55f, 0.72f, 0.95f);
+        private static readonly Color DuskSky = new Color(0.85f, 0.5f, 0.4f);
+        private static readonly Color NightSky = new Color(0.03f, 0.04f, 0.1f);
 
-        bool running;
-        float time;
+        private bool _isRunning;
+        private float _cycleTime;
 
-        void Start() => Apply();
-
-        void Update()
+        private void Start()
         {
-            Keyboard keyboard = Keyboard.current;
-            if (keyboard != null && keyboard.tKey.wasPressedThisFrame)
-                running = !running;
-            if (keyboard != null && keyboard.f1Key.wasPressedThisFrame && stats != null)
-                stats.Visible = !stats.Visible;
-            if (!running)
-                return;
-            time = (time + Time.deltaTime / secondsPerDay) % 1;
             Apply();
         }
 
-        /// <summary>Time 0 is noon, 0.5 midnight; dusk and dawn sit in between.</summary>
-        void Apply()
+        private void Update()
         {
-            float sun = Mathf.Cos(time * 2 * Mathf.PI);
-            BlockLighting.SkyColor = Blend(DayLight, DuskLight, NightLight, sun);
-            Color sky = Blend(DaySky, DuskSky, NightSky, sun);
-            RenderSettings.fogColor = sky;
-            if (sceneCamera != null)
-                sceneCamera.backgroundColor = sky;
+            bool isToggleCyclePressed = false;
+            bool isToggleStatsPressed = false;
+
+#if ENABLE_LEGACY_INPUT_MANAGER
+            isToggleCyclePressed = Input.GetKeyDown(KeyCode.T);
+            isToggleStatsPressed = Input.GetKeyDown(KeyCode.F1);
+#endif
+
+            if (isToggleCyclePressed)
+            {
+                _isRunning = !_isRunning;
+            }
+            if (isToggleStatsPressed && stats != null)
+            {
+                stats.IsVisible = !stats.IsVisible;
+            }
+            if (!_isRunning)
+            {
+                return;
+            }
+
+            _cycleTime = (_cycleTime + Time.deltaTime / Mathf.Max(1f, secondsPerDay)) % 1f;
+            Apply();
         }
 
-        static Color Blend(Color day, Color dusk, Color night, float sun) =>
-            sun >= 0 ? Color.Lerp(dusk, day, sun) : Color.Lerp(dusk, night, -sun);
+        /// <summary>Cycle time 0 is noon, 0.5 is midnight; dusk and dawn sit in between.</summary>
+        private void Apply()
+        {
+            float sunHeight = Mathf.Cos(_cycleTime * 2f * Mathf.PI);
+            BlockLighting.SkyColor = BlendColor(DayLight, DuskLight, NightLight, sunHeight);
+            Color skyColor = BlendColor(DaySky, DuskSky, NightSky, sunHeight);
+            RenderSettings.fogColor = skyColor;
+            if (sceneCamera != null)
+            {
+                sceneCamera.backgroundColor = skyColor;
+            }
+        }
+
+        private static Color BlendColor(Color dayColor, Color duskColor, Color nightColor, float sunHeight)
+        {
+            if (sunHeight >= 0f)
+            {
+                return Color.Lerp(duskColor, dayColor, sunHeight);
+            }
+            return Color.Lerp(duskColor, nightColor, -sunHeight);
+        }
     }
 }

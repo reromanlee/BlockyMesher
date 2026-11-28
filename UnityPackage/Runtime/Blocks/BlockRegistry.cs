@@ -1,196 +1,363 @@
+using System;
 using System.Collections.Generic;
+using reromanlee.BlockyMesher.Common.Coordinates;
+using reromanlee.BlockyMesher.Common.Lifecycle;
+using reromanlee.BlockyMesher.Contracts;
 using Unity.Collections;
 using UnityEngine;
 using UnityEngine.Rendering;
 
-namespace reromanlee.BlockyMesher
+namespace reromanlee.BlockyMesher.Blocks
 {
     /// <summary>
-    /// The block types and textures a landscape uses. Landscapes that share a registry share its
-    /// materials, which keeps them batched together.
+    /// Registry of block definitions, texture arrays, and shared render-pass materials for landscapes.
+    /// Landscapes sharing a registry share its material instances for batching.
     /// </summary>
     [CreateAssetMenu(fileName = "BlockRegistry", menuName = "BlockyMesher/Block Registry")]
     public sealed class BlockRegistry : ScriptableObject
     {
         public const int MaxLightColors = 16;
 
-        /// <summary>WebGL 2 guarantees texture arrays of 256 layers, and vertices store the layer in a byte.</summary>
+        /// <summary>WebGL 2 guarantees 256 Texture2DArray layers, and vertices pack the layer index into a byte.</summary>
         public const int MaxTextureLayers = 256;
 
         public const string ShaderName = "reromanlee/BlockyMesher/Blocks";
         public const string CrackShaderName = "reromanlee/BlockyMesher/Crack";
-        public const string AmbientOcclusionPath = "Packages/com.reromanlee.blockymesher/Runtime/Textures/BlockOcclusion.png";
-        public const string CracksPath = "Packages/com.reromanlee.blockymesher/Runtime/Textures/BlockBreaking.png";
+        public const string AmbientOcclusionTexturePath = "Packages/com.reromanlee.blockymesher/Runtime/Rendering/Textures/BlockOcclusion.png";
+        public const string CrackTexturesPath = "Packages/com.reromanlee.blockymesher/Runtime/Rendering/Textures/BlockBreaking.png";
 
-        static readonly int TexturesId = Shader.PropertyToID("_Textures");
-        static readonly int OcclusionId = Shader.PropertyToID("_Occlusion");
-        static readonly int SourceBlendId = Shader.PropertyToID("_SrcBlend");
-        static readonly int DestinationBlendId = Shader.PropertyToID("_DstBlend");
-        static readonly int DepthWriteId = Shader.PropertyToID("_ZWrite");
+        private const int RenderPassCount = 3;
+        private const int PassMaskCombinationCount = 1 << RenderPassCount;
 
-        [Tooltip("Every block type a landscape can contain. Air (id 0) is built in.")]
-        public BlockData[] blocks = new BlockData[0];
+        private static readonly int TexturesPropertyId = Shader.PropertyToID("_Textures");
+        private static readonly int OcclusionPropertyId = Shader.PropertyToID("_Occlusion");
+        private static readonly int SourceBlendPropertyId = Shader.PropertyToID("_SrcBlend");
+        private static readonly int DestinationBlendPropertyId = Shader.PropertyToID("_DstBlend");
+        private static readonly int DepthWritePropertyId = Shader.PropertyToID("_ZWrite");
+        private static readonly Material[] EmptyMaterials = Array.Empty<Material>();
 
-        [Tooltip("Block textures: a grid PNG imported with Texture Shape set to 2D Array.")]
+        [Tooltip("Block definitions usable in landscapes. Air (ID 0) is built in.")]
+        public BlockDefinition[] blocks = Array.Empty<BlockDefinition>();
+
+        [Tooltip("Block texture array (grid PNG imported as Texture Shape 2D Array with Wrap Mode Repeat).")]
         public Texture2DArray textures;
 
         [Header("Rendering")]
-        [Tooltip("The block shader. Filled in automatically.")]
+        [Tooltip("Block shader. Populated automatically in the Editor.")]
         public Shader shader;
 
-        [Tooltip("The prebaked ambient occlusion tiles. Filled in automatically.")]
+        [Tooltip("Prebaked ambient occlusion Texture2DArray. Populated automatically in the Editor.")]
         public Texture2DArray ambientOcclusion;
 
-        [Tooltip("The shader of the block crack overlay. Filled in automatically.")]
+        [Tooltip("Crack overlay shader. Populated automatically in the Editor.")]
         public Shader crackShader;
 
-        [Tooltip("Crack stages, lightest first, as a 2D array. Filled in automatically.")]
+        [Tooltip("Crack stage Texture2DArray ordered lightest first. Populated automatically in the Editor.")]
         public Texture2DArray cracks;
 
-        // Unity also saves private fields when it reloads scripts, on entering and leaving Play Mode,
-        // and would hand these back as empty arrays: renderers would get no materials and vanish.
-        [System.NonSerialized] Material[] materials;
-        [System.NonSerialized] readonly Material[][] materialsByPasses = new Material[8][];
+        // Unity serializes private fields across script reloads; keep transient runtime caches non-serialized.
+        [NonSerialized] private Material[] materials;
+        [NonSerialized] private readonly Material[][] materialsByPasses = new Material[PassMaskCombinationCount][];
+        [NonSerialized] private bool hasLoggedMissingShader;
 
-        /// <summary>Lists everything that would make blocks render or save incorrectly. Empty when valid.</summary>
+        /// <summary>Returns configuration problems that cause rendering or persistence errors; empty when valid.</summary>
         public List<string> Validate()
         {
             var problems = new List<string>();
-            var owners = new Dictionary<int, BlockData>();
+            var owners = new Dictionary<int, BlockDefinition>();
             var lightColors = new HashSet<uint>();
-            if (textures != null && textures.depth > MaxTextureLayers)
-                problems.Add($"The texture array has {textures.depth} layers, but at most {MaxTextureLayers} can be used.");
-            for (int i = 0; i < blocks.Length; i++)
-            {
-                BlockData block = blocks[i];
-                if (block == null)
-                {
-                    problems.Add($"Entry {i} is empty.");
-                    continue;
-                }
-                if (block.id < 1 || block.id > BlockData.MaxId)
-                    problems.Add($"{block.name}: id {block.id} is outside 1..{BlockData.MaxId}.");
-                else if (owners.TryGetValue(block.id, out BlockData owner))
-                    problems.Add($"{block.name} and {owner.name} both use id {block.id}.");
-                else
-                    owners.Add(block.id, block);
 
-                int layerCount = textures != null ? Mathf.Min(textures.depth, MaxTextureLayers) : MaxTextureLayers;
-                for (int face = 0; face < Faces.Count; face++)
+            if (textures != null)
+            {
+                if (textures.depth > MaxTextureLayers)
                 {
-                    int layer = block.textures[(Face)face];
-                    if (layer >= layerCount)
-                        problems.Add($"{block.name}: {(Face)face} texture layer {layer} doesn't exist, the texture array has {layerCount} layers.");
+                    problems.Add($"The texture array has {textures.depth} layers, but at most {MaxTextureLayers} can be used.");
                 }
-                if (block.emission > 0)
-                    lightColors.Add(Pack(block.lightColor));
+                if (textures.wrapMode != TextureWrapMode.Repeat ||
+                    textures.wrapModeU != TextureWrapMode.Repeat ||
+                    textures.wrapModeV != TextureWrapMode.Repeat)
+                {
+                    problems.Add($"The block texture array wrap mode is {textures.wrapMode} (U={textures.wrapModeU}, V={textures.wrapModeV}); Repeat is required for greedy meshing UV tiling.");
+                }
             }
+
+            int layerCount = textures != null ? Mathf.Min(textures.depth, MaxTextureLayers) : MaxTextureLayers;
+            if (blocks != null)
+            {
+                for (int blockIndex = 0; blockIndex < blocks.Length; blockIndex++)
+                {
+                    BlockDefinition block = blocks[blockIndex];
+                    if (block == null)
+                    {
+                        problems.Add($"Entry {blockIndex} is empty.");
+                        continue;
+                    }
+                    if (block.id < 1 || block.id > BlockDefinition.MaxId)
+                    {
+                        problems.Add($"{block.name}: id {block.id} is outside 1..{BlockDefinition.MaxId}.");
+                    }
+                    else if (owners.TryGetValue(block.id, out BlockDefinition owner))
+                    {
+                        problems.Add($"{block.name} and {owner.name} both use id {block.id}.");
+                    }
+                    else
+                    {
+                        owners.Add(block.id, block);
+                    }
+
+                    for (int faceIndex = 0; faceIndex < FaceDirections.Count; faceIndex++)
+                    {
+                        FaceDirection face = (FaceDirection)faceIndex;
+                        int layer = block.textures[face];
+                        if (layer < 0)
+                        {
+                            problems.Add($"{block.name}: {face} texture layer {layer} is negative.");
+                        }
+                        else if (layer >= layerCount)
+                        {
+                            problems.Add($"{block.name}: {face} texture layer {layer} doesn't exist, the texture array has {layerCount} layers.");
+                        }
+                    }
+
+                    if (block.emissionLevel > 0)
+                    {
+                        lightColors.Add(PackColor(block.lightColor));
+                    }
+                }
+            }
+
             if (lightColors.Count > MaxLightColors)
+            {
                 problems.Add($"{lightColors.Count} different light colors are used, but a registry holds up to {MaxLightColors}.");
+            }
             return problems;
         }
 
         /// <summary>
-        /// Bakes the blocks into a table the jobs can read. Invalid entries are logged and skipped,
-        /// so a broken registry still renders everything it can.
+        /// Bakes valid block definitions into flat native lookup arrays for Burst jobs.
+        /// Validation problems are logged and invalid or duplicate entries are skipped.
         /// </summary>
-        internal BlockTable Bake(Allocator allocator)
+        internal BlockLookupTable Bake(Allocator allocator)
         {
-            foreach (string problem in Validate())
-                Debug.LogError($"BlockRegistry '{name}': {problem}", this);
+            List<string> problems = Validate();
+            for (int problemIndex = 0; problemIndex < problems.Count; problemIndex++)
+            {
+                Debug.LogError($"BlockRegistry '{name}': {problems[problemIndex]}", this);
+            }
 
             int maxId = 0;
             var palette = new List<uint>();
-            foreach (BlockData block in blocks)
+            var validBlocks = new List<BlockDefinition>();
+            var seenIds = new HashSet<int>();
+            if (blocks != null)
             {
-                if (block == null || block.id < 1 || block.id > BlockData.MaxId) continue;
-                maxId = Mathf.Max(maxId, block.id);
-                uint color = Pack(block.lightColor);
-                if (block.emission > 0 && !palette.Contains(color) && palette.Count < MaxLightColors)
-                    palette.Add(color);
+                for (int blockIndex = 0; blockIndex < blocks.Length; blockIndex++)
+                {
+                    BlockDefinition block = blocks[blockIndex];
+                    if (block == null || block.id < 1 || block.id > BlockDefinition.MaxId || !seenIds.Add(block.id))
+                    {
+                        continue;
+                    }
+                    validBlocks.Add(block);
+                    if (block.id > maxId)
+                    {
+                        maxId = block.id;
+                    }
+                    uint packedColor = PackColor(block.lightColor);
+                    if (block.emissionLevel > 0 && !palette.Contains(packedColor) && palette.Count < MaxLightColors)
+                    {
+                        palette.Add(packedColor);
+                    }
+                }
             }
             if (palette.Count == 0)
-                palette.Add(Pack(Color.white));
-
-            var table = new BlockTable(maxId + 1, palette.Count, allocator);
-            for (int i = 0; i < palette.Count; i++)
-                table.LightColors[i] = Unpack(palette[i]);
-
-            var baked = new HashSet<int>();
-            foreach (BlockData block in blocks)
             {
-                if (block == null || block.id < 1 || block.id > BlockData.MaxId || !baked.Add(block.id)) continue;
+                palette.Add(PackColor(Color.white));
+            }
 
-                var flags = BlockFlags.Visible;
-                if (block.renderPass == RenderPass.Opaque) flags |= BlockFlags.Opaque;
-                else if (block.lightPasses) flags |= BlockFlags.LightPasses;
-                if (block.collidable) flags |= BlockFlags.Collidable;
-                if (block.hideSameNeighborFaces) flags |= BlockFlags.HideSameNeighbor;
+            var table = new BlockLookupTable(maxId + 1, palette.Count, allocator);
+            for (int colorIndex = 0; colorIndex < palette.Count; colorIndex++)
+            {
+                table.LightPalette[colorIndex] = UnpackColor(palette[colorIndex]);
+            }
 
-                int colorIndex = block.emission > 0 ? Mathf.Max(0, palette.IndexOf(Pack(block.lightColor))) : 0;
-                table.Blocks[block.id] = new BlockInfo
+            for (int blockIndex = 0; blockIndex < validBlocks.Count; blockIndex++)
+            {
+                BlockDefinition block = validBlocks[blockIndex];
+                BlockFlags flags = BlockFlags.IsVisible;
+                if (block.renderPass == RenderPass.Opaque)
+                {
+                    flags |= BlockFlags.IsOpaque;
+                }
+                else if (block.allowsLight)
+                {
+                    flags |= BlockFlags.AllowsLight;
+                }
+                if (block.isCollidable)
+                {
+                    flags |= BlockFlags.IsCollidable;
+                }
+                if (block.hidesSameNeighborFaces)
+                {
+                    flags |= BlockFlags.HidesSameNeighbor;
+                }
+
+                int colorIndex = block.emissionLevel > 0 ? Mathf.Max(0, palette.IndexOf(PackColor(block.lightColor))) : 0;
+                table.Blocks[block.id] = new BlockDescriptor
                 {
                     Flags = flags,
                     Pass = block.renderPass,
-                    Emission = (byte)Mathf.Clamp(block.emission, 0, 7),
-                    LightColor = (byte)colorIndex,
+                    EmissionLevel = (byte)Mathf.Clamp(block.emissionLevel, 0, 7),
+                    LightColorIndex = (byte)colorIndex,
                 };
-                for (int face = 0; face < Faces.Count; face++)
-                    table.FaceLayers[block.id * Faces.Count + face] = (ushort)Mathf.Clamp(block.textures[(Face)face], 0, ushort.MaxValue);
+
+                int baseFaceOffset = block.id * FaceDirections.Count;
+                for (int faceIndex = 0; faceIndex < FaceDirections.Count; faceIndex++)
+                {
+                    int layer = block.textures[(FaceDirection)faceIndex];
+                    table.FaceTextureLayers[baseFaceOffset + faceIndex] = (byte)Mathf.Clamp(layer, 0, MaxTextureLayers - 1);
+                }
             }
             return table;
         }
 
-        /// <summary>The shared material for one render pass, created on first use.</summary>
+        /// <summary>Returns the shared material for one render pass, or null when headless or unshaded.</summary>
         internal Material GetMaterial(RenderPass pass)
         {
-            EnsureMaterials();
-            return materials[(int)pass];
+            int passIndex = (int)pass;
+            if ((uint)passIndex >= RenderPassCount || !EnsureMaterials())
+            {
+                return null;
+            }
+            return materials[passIndex];
         }
 
-        /// <summary>Materials for a mesh whose submeshes are the passes in <paramref name="passMask"/>, in pass order.</summary>
+        /// <summary>Returns cached pass-ordered materials for <paramref name="passMask"/>, or an empty array when unavailable.</summary>
         internal Material[] GetMaterials(int passMask)
         {
-            EnsureMaterials();
-            if (materialsByPasses[passMask] == null)
+            int maskedPasses = passMask & (PassMaskCombinationCount - 1);
+            if (maskedPasses == 0 || !EnsureMaterials())
             {
-                var list = new List<Material>();
-                for (int pass = 0; pass < materials.Length; pass++)
-                    if ((passMask & (1 << pass)) != 0) list.Add(materials[pass]);
-                materialsByPasses[passMask] = list.ToArray();
+                return EmptyMaterials;
             }
-            return materialsByPasses[passMask];
+            Material[] cached = materialsByPasses[maskedPasses];
+            if (cached == null)
+            {
+                int materialCount = 0;
+                for (int passIndex = 0; passIndex < RenderPassCount; passIndex++)
+                {
+                    if ((maskedPasses & (1 << passIndex)) != 0)
+                    {
+                        materialCount++;
+                    }
+                }
+                cached = new Material[materialCount];
+                int writeIndex = 0;
+                for (int passIndex = 0; passIndex < RenderPassCount; passIndex++)
+                {
+                    if ((maskedPasses & (1 << passIndex)) != 0)
+                    {
+                        cached[writeIndex] = materials[passIndex];
+                        writeIndex++;
+                    }
+                }
+                materialsByPasses[maskedPasses] = cached;
+            }
+            return cached;
         }
 
-        /// <summary>Creates the materials on first use, and again if something destroyed them.</summary>
-        void EnsureMaterials()
+        private bool EnsureMaterials()
         {
-            if (materials != null && materials[0] != null)
-                return;
-            System.Array.Clear(materialsByPasses, 0, materialsByPasses.Length);
+            if (!UnityObjectLifecycle.IsGraphicsDeviceAvailable)
+            {
+                return false;
+            }
+            if (AreMaterialsReady())
+            {
+                return true;
+            }
+
+            ReleaseMaterials();
             if (shader == null)
             {
                 shader = Shader.Find(ShaderName);
                 if (shader == null)
-                    Debug.LogError($"BlockRegistry '{name}' has no shader, and '{ShaderName}' isn't included in the build.", this);
+                {
+                    if (!hasLoggedMissingShader)
+                    {
+                        hasLoggedMissingShader = true;
+                        Debug.LogError($"BlockRegistry '{name}' has no shader, and '{ShaderName}' is not included in the build.", this);
+                    }
+                    return false;
+                }
             }
-            materials = new Material[3];
-            for (int pass = 0; pass < materials.Length; pass++)
+
+            hasLoggedMissingShader = false;
+            materials = new Material[RenderPassCount];
+            HideFlags materialHideFlags = UnityObjectLifecycle.TransientAssetHideFlags;
+            for (int passIndex = 0; passIndex < RenderPassCount; passIndex++)
             {
-                materials[pass] = new Material(shader) { name = $"{name} ({(RenderPass)pass})", hideFlags = HideFlags.DontSave };
-                SetUpPass(materials[pass], (RenderPass)pass);
+                RenderPass pass = (RenderPass)passIndex;
+                Material material = new Material(shader)
+                {
+                    name = $"{name} ({pass})",
+                    hideFlags = materialHideFlags,
+                };
+                SetUpPass(material, pass);
+                materials[passIndex] = material;
             }
             ApplyTextures();
+            return true;
         }
 
-        static void SetUpPass(Material material, RenderPass pass)
+        private bool AreMaterialsReady()
         {
-            bool transparent = pass == RenderPass.Transparent;
-            material.SetFloat(SourceBlendId, (float)(transparent ? BlendMode.SrcAlpha : BlendMode.One));
-            material.SetFloat(DestinationBlendId, (float)(transparent ? BlendMode.OneMinusSrcAlpha : BlendMode.Zero));
-            material.SetFloat(DepthWriteId, transparent ? 0 : 1);
+            if (materials == null || materials.Length != RenderPassCount)
+            {
+                return false;
+            }
+            for (int passIndex = 0; passIndex < RenderPassCount; passIndex++)
+            {
+                Material material = materials[passIndex];
+                if (material == null)
+                {
+                    return false;
+                }
+                if (shader != null && material.shader != shader)
+                {
+                    return false;
+                }
+            }
+            return true;
+        }
+
+        private void ReleaseMaterials()
+        {
+            if (materials != null)
+            {
+                for (int passIndex = 0; passIndex < materials.Length; passIndex++)
+                {
+                    UnityObjectLifecycle.Destroy(materials[passIndex]);
+                }
+                materials = null;
+            }
+            Array.Clear(materialsByPasses, 0, materialsByPasses.Length);
+        }
+
+        private static void SetUpPass(Material material, RenderPass pass)
+        {
+            bool isTransparent = pass == RenderPass.Transparent;
+            material.SetFloat(SourceBlendPropertyId, (float)(isTransparent ? BlendMode.SrcAlpha : BlendMode.One));
+            material.SetFloat(DestinationBlendPropertyId, (float)(isTransparent ? BlendMode.OneMinusSrcAlpha : BlendMode.Zero));
+            material.SetFloat(DepthWritePropertyId, isTransparent ? 0f : 1f);
             if (pass == RenderPass.Cutout)
+            {
                 material.EnableKeyword("_ALPHATEST_ON");
+            }
+            else
+            {
+                material.DisableKeyword("_ALPHATEST_ON");
+            }
             material.renderQueue = pass switch
             {
                 RenderPass.Opaque => (int)RenderQueue.Geometry,
@@ -205,51 +372,66 @@ namespace reromanlee.BlockyMesher
             });
         }
 
-        void ApplyTextures()
+        private void ApplyTextures()
         {
             if (materials == null)
-                return;
-            foreach (Material material in materials)
             {
-                material.SetTexture(TexturesId, textures);
-                material.SetTexture(OcclusionId, ambientOcclusion);
+                return;
+            }
+            for (int passIndex = 0; passIndex < materials.Length; passIndex++)
+            {
+                Material material = materials[passIndex];
+                if (material == null)
+                {
+                    continue;
+                }
+                material.SetTexture(TexturesPropertyId, textures);
+                material.SetTexture(OcclusionPropertyId, ambientOcclusion);
             }
         }
 
-        void OnValidate()
+        private void OnValidate()
         {
 #if UNITY_EDITOR
             if (shader == null)
+            {
                 shader = Shader.Find(ShaderName);
+            }
             if (crackShader == null)
+            {
                 crackShader = Shader.Find(CrackShaderName);
+            }
             if (ambientOcclusion == null)
-                ambientOcclusion = UnityEditor.AssetDatabase.LoadAssetAtPath<Texture2DArray>(AmbientOcclusionPath);
+            {
+                ambientOcclusion = UnityEditor.AssetDatabase.LoadAssetAtPath<Texture2DArray>(AmbientOcclusionTexturePath);
+            }
             if (cracks == null)
-                cracks = UnityEditor.AssetDatabase.LoadAssetAtPath<Texture2DArray>(CracksPath);
+            {
+                cracks = UnityEditor.AssetDatabase.LoadAssetAtPath<Texture2DArray>(CrackTexturesPath);
+            }
 #endif
+            if (shader != null)
+            {
+                hasLoggedMissingShader = false;
+            }
             ApplyTextures();
         }
 
-        void OnDisable()
+        private void OnDisable()
         {
-            if (materials == null)
-                return;
-            foreach (Material material in materials)
-            {
-                if (Application.isPlaying) Destroy(material);
-                else DestroyImmediate(material);
-            }
-            materials = null;
-            System.Array.Clear(materialsByPasses, 0, materialsByPasses.Length);
+            ReleaseMaterials();
+            hasLoggedMissingShader = false;
         }
 
-        static uint Pack(Color color)
+        private static uint PackColor(Color color)
         {
-            Color32 c = color;
-            return (uint)(c.r | c.g << 8 | c.b << 16);
+            Color32 colorBytes = color;
+            return (uint)(colorBytes.r | (colorBytes.g << 8) | (colorBytes.b << 16));
         }
 
-        static Color32 Unpack(uint color) => new((byte)color, (byte)(color >> 8), (byte)(color >> 16), 255);
+        private static Color32 UnpackColor(uint packedColor)
+        {
+            return new Color32((byte)packedColor, (byte)(packedColor >> 8), (byte)(packedColor >> 16), 255);
+        }
     }
 }

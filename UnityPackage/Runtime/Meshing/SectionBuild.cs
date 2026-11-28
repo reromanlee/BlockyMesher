@@ -1,5 +1,6 @@
 using System;
-using reromanlee.BlockyMesher.Storage;
+using reromanlee.BlockyMesher.Common.Coordinates;
+using reromanlee.BlockyMesher.Contracts;
 using Unity.Collections;
 using Unity.Jobs;
 using Unity.Mathematics;
@@ -8,216 +9,211 @@ using UnityEngine.Rendering;
 
 namespace reromanlee.BlockyMesher.Meshing
 {
-    internal struct BuildSettings
-    {
-        public bool SmoothLighting;
-
-        /// <summary>Treat everything below y = 0 as solid, which hides the bottom faces of a terrain.</summary>
-        public bool SolidBelowWorld;
-    }
-
     /// <summary>
-    /// Everything one section build needs, reused from build to build. The main thread copies the
-    /// sections around the target (<see cref="CopyInputs"/>), then jobs run one after another:
-    /// gather the neighborhood, light it, mesh it (and build its colliders alongside the mesh).
-    /// Working on copies is what lets the landscape keep changing while the jobs run.
+    /// Reusable native workspace for one section build. Holds only the 32x32x32 neighborhood buffers
+    /// (~225 KB, eliminating the 216 KB 27-section staging copy and GatherJob) and runs LightJob -> MeshJob + Colliders.
     /// </summary>
     internal sealed class SectionBuild : IDisposable
     {
-        public static readonly Bounds SectionBounds = new(new Vector3(8, 8, 8), new Vector3(16, 16, 16));
+        public static readonly Bounds FallbackSectionBounds = new Bounds(new Vector3(8f, 8f, 8f), new Vector3(16f, 16f, 16f));
+
+        public const int MemoryBytes = NeighborhoodGrid.Volume * (2 + 1 + 1 + 1 + 2) + NeighborhoodGrid.Area + 28;
+
+        private static readonly LightConnectionTable SharedConnectionTable = LightConnectionTable.Create();
 
         public int2 ColumnPosition { get; private set; }
         public int SectionY { get; private set; }
         public JobHandle Handle { get; private set; }
-
-        NativeArray<ushort> sections = new(27 * Section.Volume, Allocator.Persistent, NativeArrayOptions.UninitializedMemory);
-        NativeArray<int> uniformIds = new(27, Allocator.Persistent);
-        NativeArray<ushort> skyStarts = new(9 * Section.Area, Allocator.Persistent);
-        NativeArray<ushort> blocks = new(Neighborhood.Volume, Allocator.Persistent, NativeArrayOptions.UninitializedMemory);
-        NativeArray<byte> boxSkyStart = new(Neighborhood.Area, Allocator.Persistent);
-        NativeArray<byte> flags = new(Neighborhood.Volume, Allocator.Persistent, NativeArrayOptions.UninitializedMemory);
-        NativeArray<byte> sky = new(Neighborhood.Volume, Allocator.Persistent, NativeArrayOptions.UninitializedMemory);
-        NativeArray<byte> blockLight = new(Neighborhood.Volume, Allocator.Persistent, NativeArrayOptions.UninitializedMemory);
-        NativeArray<ushort> queue = new(Neighborhood.Volume, Allocator.Persistent, NativeArrayOptions.UninitializedMemory);
-        NativeArray<int> passMask = new(1, Allocator.Persistent);
-        NativeList<BoxRange> boxes = new(Allocator.Persistent);
-
-        Mesh.MeshDataArray meshData;
-        bool hasMeshData;
-        Mesh.MeshDataArray collisionData;
-        bool hasCollisionData;
-
-        /// <summary>Approximate native memory one build holds, for the stats.</summary>
-        public const int MemoryBytes = 27 * Section.Volume * 2 + 27 * 4 + 9 * Section.Area * 2
-            + Neighborhood.Volume * (2 + 1 + 1 + 1 + 2) + Neighborhood.Area;
-
-        internal NativeArray<ushort> Blocks => blocks;
-        internal NativeArray<byte> Flags => flags;
-        internal NativeArray<byte> Sky => sky;
-        internal NativeArray<byte> BlockLight => blockLight;
-
-        /// <summary>The finished mesh data, readable after <see cref="Handle"/> completes.</summary>
-        internal Mesh.MeshData Result => meshData[0];
-
-        /// <summary>Which render passes the mesh has submeshes for, one bit each. Valid once complete.</summary>
-        public int PassMask => passMask[0];
-
-        public int VertexCount => meshData[0].vertexCount;
-
-        /// <summary>The colliders this build made, see <see cref="Schedule"/>.</summary>
         public ColliderMode Colliders { get; private set; }
 
-        /// <summary>Collider boxes, for <see cref="ColliderMode.Boxes"/>. Valid once complete.</summary>
-        public NativeList<BoxRange> Boxes => boxes;
+        private NativeArray<ushort> _blocks = new NativeArray<ushort>(NeighborhoodGrid.Volume, Allocator.Persistent, NativeArrayOptions.UninitializedMemory);
+        private NativeArray<byte> _boxSkyStart = new NativeArray<byte>(NeighborhoodGrid.Area, Allocator.Persistent);
+        private NativeArray<byte> _flags = new NativeArray<byte>(NeighborhoodGrid.Volume, Allocator.Persistent, NativeArrayOptions.UninitializedMemory);
+        private NativeArray<byte> _sky = new NativeArray<byte>(NeighborhoodGrid.Volume, Allocator.Persistent, NativeArrayOptions.UninitializedMemory);
+        private NativeArray<byte> _blockLight = new NativeArray<byte>(NeighborhoodGrid.Volume, Allocator.Persistent, NativeArrayOptions.UninitializedMemory);
+        private NativeArray<ushort> _queue = new NativeArray<ushort>(NeighborhoodGrid.Volume, Allocator.Persistent, NativeArrayOptions.UninitializedMemory);
+        private NativeArray<int> _passMask = new NativeArray<int>(1, Allocator.Persistent);
+        private NativeArray<Bounds> _meshBounds = new NativeArray<Bounds>(1, Allocator.Persistent);
+        private NativeList<BoxRange> _boxes = new NativeList<BoxRange>(Allocator.Persistent);
 
-        public void CopyInputs(BlockStorage storage, int2 columnPosition, int sectionY)
+        private Mesh.MeshDataArray _meshData;
+        private bool _hasMeshData;
+        private Mesh.MeshDataArray _collisionData;
+        private bool _hasCollisionData;
+        private bool _isDisposed;
+
+        public NativeArray<ushort> NeighborhoodBlocks => _blocks;
+        public NativeArray<byte> NeighborhoodBoxSkyStart => _boxSkyStart;
+        internal NativeArray<byte> Flags => _flags;
+        internal NativeArray<byte> Sky => _sky;
+        internal NativeArray<byte> BlockLight => _blockLight;
+        internal Mesh.MeshData Result => _meshData[0];
+
+        public int PassMask => _passMask[0];
+        public Bounds ComputedBounds => _meshBounds[0];
+        public int VertexCount => _hasMeshData ? _meshData[0].vertexCount : 0;
+        public NativeList<BoxRange> Boxes => _boxes;
+
+        public JobHandle Schedule(
+            int2 columnPosition,
+            int sectionY,
+            NativeArray<BlockDescriptor> blockDescriptors,
+            NativeArray<byte> faceTextureLayers,
+            NativeArray<Color32> lightPalette,
+            BuildSettings settings,
+            ColliderMode colliderMode = ColliderMode.None)
         {
+            if (_isDisposed)
+            {
+                throw new ObjectDisposedException(nameof(SectionBuild));
+            }
+            Cancel();
+
             ColumnPosition = columnPosition;
             SectionY = sectionY;
-            for (int dz = -1; dz <= 1; dz++)
-            for (int dx = -1; dx <= 1; dx++)
+            Colliders = colliderMode;
+
+            _meshData = Mesh.AllocateWritableMeshData(1);
+            _hasMeshData = true;
+            int boxBottomY = sectionY * SectionGrid.Size - NeighborhoodGrid.BorderBlocks;
+
+            JobHandle lightHandle = new LightJob
             {
-                int columnIndex = (dx + 1) + (dz + 1) * 3;
-                bool exists = storage.TryGetColumn(columnPosition + new int2(dx, dz), out Column column);
-                if (exists)
-                    NativeArray<ushort>.Copy(column.SkyStart, 0, skyStarts, columnIndex * Section.Area, Section.Area);
-                else
-                    Clear(skyStarts, columnIndex * Section.Area, Section.Area);
-
-                for (int dy = -1; dy <= 1; dy++)
-                {
-                    int neighbor = columnIndex + (dy + 1) * 9;
-                    int y = sectionY + dy;
-                    if (!exists || y < 0 || y >= storage.SectionsPerColumn)
-                    {
-                        uniformIds[neighbor] = 0;
-                        continue;
-                    }
-                    SectionBlocks section = column.Sections[y];
-                    if (section.IsUniform)
-                    {
-                        uniformIds[neighbor] = section.UniformId;
-                    }
-                    else
-                    {
-                        uniformIds[neighbor] = -1;
-                        NativeArray<ushort>.Copy(section.Blocks, 0, sections, neighbor * Section.Volume, Section.Volume);
-                    }
-                }
-            }
-        }
-
-        public JobHandle Schedule(BlockTable table, BuildSettings settings, ColliderMode colliders = ColliderMode.None)
-        {
-            meshData = Mesh.AllocateWritableMeshData(1);
-            hasMeshData = true;
-            Colliders = colliders;
-            int boxBottomY = SectionY * Section.Size - Neighborhood.Border;
-
-            JobHandle gather = new GatherJob
-            {
-                Sections = sections,
-                UniformIds = uniformIds,
-                SkyStarts = skyStarts,
+                Blocks = _blocks,
+                BoxSkyStart = _boxSkyStart,
+                BlockDescriptors = blockDescriptors,
                 BoxBottomY = boxBottomY,
-                SolidBelowWorld = settings.SolidBelowWorld,
-                Blocks = blocks,
-                BoxSkyStart = boxSkyStart,
+                IsSolidBelowWorld = settings.IsSolidBelowWorld,
+                Flags = _flags,
+                Sky = _sky,
+                BlockLight = _blockLight,
+                Queue = _queue,
             }.Schedule();
 
-            JobHandle light = new LightJob
+            JobHandle meshHandle = new MeshJob
             {
-                Blocks = blocks,
-                BoxSkyStart = boxSkyStart,
-                BlockInfos = table.Blocks,
-                BoxBottomY = boxBottomY,
-                SolidBelowWorld = settings.SolidBelowWorld,
-                Flags = flags,
-                Sky = sky,
-                BlockLight = blockLight,
-                Queue = queue,
-            }.Schedule(gather);
+                Blocks = _blocks,
+                Flags = _flags,
+                Sky = _sky,
+                BlockLight = _blockLight,
+                BlockDescriptors = blockDescriptors,
+                FaceTextureLayers = faceTextureLayers,
+                LightPalette = lightPalette,
+                ConnectionTable = SharedConnectionTable,
+                HasSmoothLighting = settings.HasSmoothLighting,
+                IsGreedyMeshingEnabled = settings.IsGreedyMeshingEnabled,
+                Output = _meshData[0],
+                PassMask = _passMask,
+                MeshBounds = _meshBounds,
+            }.Schedule(lightHandle);
 
-            JobHandle mesh = new MeshJob
+            JobHandle collisionHandle = default;
+            if (colliderMode == ColliderMode.Mesh)
             {
-                Blocks = blocks,
-                Flags = flags,
-                Sky = sky,
-                BlockLight = blockLight,
-                BlockInfos = table.Blocks,
-                FaceLayers = table.FaceLayers,
-                LightColors = table.LightColors,
-                SmoothLighting = settings.SmoothLighting,
-                Output = meshData[0],
-                PassMask = passMask,
-            }.Schedule(light);
+                _collisionData = Mesh.AllocateWritableMeshData(1);
+                _hasCollisionData = true;
+                collisionHandle = new CollisionMeshJob
+                {
+                    Flags = _flags,
+                    Output = _collisionData[0],
+                }.Schedule(lightHandle);
+            }
+            else if (colliderMode == ColliderMode.Boxes)
+            {
+                collisionHandle = new BoxMergeJob
+                {
+                    Flags = _flags,
+                    Boxes = _boxes,
+                }.Schedule(lightHandle);
+            }
 
-            // Colliders only read the lit neighborhood too, so they are built alongside the mesh.
-            JobHandle collision = default;
-            if (colliders == ColliderMode.Mesh)
-            {
-                collisionData = Mesh.AllocateWritableMeshData(1);
-                hasCollisionData = true;
-                collision = new CollisionMeshJob { Flags = flags, Output = collisionData[0] }.Schedule(light);
-            }
-            else if (colliders == ColliderMode.Boxes)
-            {
-                collision = new BoxMergeJob { Flags = flags, Boxes = boxes }.Schedule(light);
-            }
-            Handle = JobHandle.CombineDependencies(mesh, collision);
+            Handle = JobHandle.CombineDependencies(meshHandle, collisionHandle);
             return Handle;
         }
 
-        /// <summary>Waits for the jobs and moves the result into <paramref name="mesh"/>.</summary>
         public void Apply(Mesh mesh)
         {
             Handle.Complete();
-            Mesh.ApplyAndDisposeWritableMeshData(meshData, mesh, MeshUpdateFlags.DontRecalculateBounds | MeshUpdateFlags.DontValidateIndices);
-            hasMeshData = false;
-            mesh.bounds = SectionBounds;
+            if (!_hasMeshData)
+            {
+                return;
+            }
+            Mesh.ApplyAndDisposeWritableMeshData(_meshData, mesh, MeshUpdateFlags.DontRecalculateBounds | MeshUpdateFlags.DontValidateIndices);
+            _hasMeshData = false;
+            mesh.bounds = _meshBounds[0];
         }
 
-        /// <summary>Moves the collision mesh of a <see cref="ColliderMode.Mesh"/> build into <paramref name="mesh"/>.</summary>
         public void ApplyCollision(Mesh mesh)
         {
             Handle.Complete();
-            Mesh.ApplyAndDisposeWritableMeshData(collisionData, mesh, MeshUpdateFlags.DontRecalculateBounds | MeshUpdateFlags.DontValidateIndices);
-            hasCollisionData = false;
-            mesh.bounds = SectionBounds;
+            if (!_hasCollisionData)
+            {
+                return;
+            }
+            Mesh.ApplyAndDisposeWritableMeshData(_collisionData, mesh, MeshUpdateFlags.DontRecalculateBounds | MeshUpdateFlags.DontValidateIndices);
+            _hasCollisionData = false;
+            mesh.bounds = FallbackSectionBounds;
         }
 
-        /// <summary>Waits for the jobs and throws away whatever wasn't applied.</summary>
         public void Cancel()
         {
             Handle.Complete();
-            if (hasMeshData)
-                meshData.Dispose();
-            if (hasCollisionData)
-                collisionData.Dispose();
-            hasMeshData = false;
-            hasCollisionData = false;
+            if (_hasMeshData)
+            {
+                _meshData.Dispose();
+                _hasMeshData = false;
+            }
+            if (_hasCollisionData)
+            {
+                _collisionData.Dispose();
+                _hasCollisionData = false;
+            }
         }
 
         public void Dispose()
         {
+            if (_isDisposed)
+            {
+                return;
+            }
+            _isDisposed = true;
             Cancel();
-            sections.Dispose();
-            uniformIds.Dispose();
-            skyStarts.Dispose();
-            blocks.Dispose();
-            boxSkyStart.Dispose();
-            flags.Dispose();
-            sky.Dispose();
-            blockLight.Dispose();
-            queue.Dispose();
-            passMask.Dispose();
-            boxes.Dispose();
-        }
-
-        static void Clear(NativeArray<ushort> array, int start, int length)
-        {
-            for (int i = start; i < start + length; i++)
-                array[i] = 0;
+            if (_blocks.IsCreated)
+            {
+                _blocks.Dispose();
+            }
+            if (_boxSkyStart.IsCreated)
+            {
+                _boxSkyStart.Dispose();
+            }
+            if (_flags.IsCreated)
+            {
+                _flags.Dispose();
+            }
+            if (_sky.IsCreated)
+            {
+                _sky.Dispose();
+            }
+            if (_blockLight.IsCreated)
+            {
+                _blockLight.Dispose();
+            }
+            if (_queue.IsCreated)
+            {
+                _queue.Dispose();
+            }
+            if (_passMask.IsCreated)
+            {
+                _passMask.Dispose();
+            }
+            if (_meshBounds.IsCreated)
+            {
+                _meshBounds.Dispose();
+            }
+            if (_boxes.IsCreated)
+            {
+                _boxes.Dispose();
+            }
         }
     }
 }

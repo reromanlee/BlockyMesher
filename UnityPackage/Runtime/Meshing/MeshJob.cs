@@ -1,3 +1,5 @@
+using reromanlee.BlockyMesher.Common.Coordinates;
+using reromanlee.BlockyMesher.Contracts;
 using Unity.Burst;
 using Unity.Collections;
 using Unity.Jobs;
@@ -9,248 +11,601 @@ using UnityEngine.Rendering;
 namespace reromanlee.BlockyMesher.Meshing
 {
     /// <summary>
-    /// Turns the lit neighborhood into the section's mesh, written straight into Unity's mesh
-    /// buffers. Faces are grouped by render pass (opaque, cutout, transparent), one submesh per pass
-    /// that has any.
+    /// Generates section render geometry directly into Mesh.MeshData grouped by RenderPass.
+    /// Uses lossless hybrid greedy meshing on unoccluded (Occlusion == 0), uniformly lit coplanar faces
+    /// while preserving exact per-face AO tiles and smooth lighting on shadowed or lit-gradient edges.
     /// </summary>
     [BurstCompile(CompileSynchronously = true)]
     internal struct MeshJob : IJob
     {
-        static readonly ProfilerMarker Marker = new("BlockyMesher.Mesh");
+        private static readonly ProfilerMarker Marker = new ProfilerMarker("BlockyMesher.Mesh");
 
         [ReadOnly] public NativeArray<ushort> Blocks;
         [ReadOnly] public NativeArray<byte> Flags;
         [ReadOnly] public NativeArray<byte> Sky;
         [ReadOnly] public NativeArray<byte> BlockLight;
-        [ReadOnly] public NativeArray<BlockInfo> BlockInfos;
-        [ReadOnly] public NativeArray<ushort> FaceLayers;
-        [ReadOnly] public NativeArray<Color32> LightColors;
-        public bool SmoothLighting;
+        [ReadOnly] public NativeArray<BlockDescriptor> BlockDescriptors;
+        [ReadOnly] public NativeArray<byte> FaceTextureLayers;
+        [ReadOnly] public NativeArray<Color32> LightPalette;
+        public LightConnectionTable ConnectionTable;
+        public bool HasSmoothLighting;
+        public bool IsGreedyMeshingEnabled;
 
         public Mesh.MeshData Output;
 
-        /// <summary>One bit per render pass that has faces. Only those passes become submeshes, in pass order.</summary>
+        /// <summary>Bitmask of render passes containing geometry (bit 0 = Opaque, 1 = Cutout, 2 = Transparent).</summary>
         [WriteOnly] public NativeArray<int> PassMask;
+
+        /// <summary>Tight local-space bounds covering all emitted vertices.</summary>
+        [WriteOnly] public NativeArray<Bounds> MeshBounds;
 
         public void Execute()
         {
             using ProfilerMarker.AutoScope scope = Marker.Auto();
-            // First find the visible faces, so the mesh buffers can be sized exactly, then write them.
-            var visibleFaces = new NativeArray<byte>(Section.Volume, Allocator.Temp);
-            int3 faceCounts = FindVisibleFaces(visibleFaces);
-            int faceCount = faceCounts.x + faceCounts.y + faceCounts.z;
-            int vertexCount = faceCount * 4;
 
-            Output.SetVertexBufferParams(vertexCount, SectionVertex.Attributes(Allocator.Temp));
-            Output.SetIndexBufferParams(faceCount * 6, vertexCount > ushort.MaxValue ? IndexFormat.UInt32 : IndexFormat.UInt16);
+            var opaqueVertices = new NativeList<SectionVertex>(256, Allocator.Temp);
+            var cutoutVertices = new NativeList<SectionVertex>(64, Allocator.Temp);
+            var transparentVertices = new NativeList<SectionVertex>(64, Allocator.Temp);
+
+            var opaqueSplits = new NativeList<byte>(64, Allocator.Temp);
+            var cutoutSplits = new NativeList<byte>(16, Allocator.Temp);
+            var transparentSplits = new NativeList<byte>(16, Allocator.Temp);
+
+            var mergeKeys = new NativeArray<ulong>(SectionGrid.Area, Allocator.Temp);
+
+            int3 boundsMin = new int3(SectionGrid.Size, SectionGrid.Size, SectionGrid.Size);
+            int3 boundsMax = int3.zero;
+
+            for (int faceIndex = 0; faceIndex < FaceDirections.Count; faceIndex++)
+            {
+                BuildFaceDirection(
+                    faceIndex,
+                    mergeKeys,
+                    ref opaqueVertices,
+                    ref cutoutVertices,
+                    ref transparentVertices,
+                    ref opaqueSplits,
+                    ref cutoutSplits,
+                    ref transparentSplits,
+                    ref boundsMin,
+                    ref boundsMax);
+            }
+
+            int opaqueVertCount = opaqueVertices.Length;
+            int cutoutVertCount = cutoutVertices.Length;
+            int transparentVertCount = transparentVertices.Length;
+            int totalVertexCount = opaqueVertCount + cutoutVertCount + transparentVertCount;
+            int totalQuadCount = totalVertexCount >> 2;
+            int totalIndexCount = totalQuadCount * 6;
+
+            int mask = (opaqueVertCount > 0 ? 1 : 0)
+                | (cutoutVertCount > 0 ? 2 : 0)
+                | (transparentVertCount > 0 ? 4 : 0);
+            PassMask[0] = mask;
+
+            Bounds tightBounds = totalVertexCount > 0
+                ? new Bounds(
+                    new Vector3((boundsMin.x + boundsMax.x) * 0.5f, (boundsMin.y + boundsMax.y) * 0.5f, (boundsMin.z + boundsMax.z) * 0.5f),
+                    new Vector3(boundsMax.x - boundsMin.x, boundsMax.y - boundsMin.y, boundsMax.z - boundsMin.z))
+                : new Bounds(new Vector3(8f, 8f, 8f), Vector3.zero);
+            MeshBounds[0] = tightBounds;
+
+            NativeArray<VertexAttributeDescriptor> attributes = SectionVertex.CreateAttributes(Allocator.Temp);
+            Output.SetVertexBufferParams(totalVertexCount, attributes);
+            bool useUInt32 = totalVertexCount > ushort.MaxValue;
+            Output.SetIndexBufferParams(totalIndexCount, useUInt32 ? IndexFormat.UInt32 : IndexFormat.UInt16);
+
+            if (totalVertexCount == 0)
+            {
+                Output.subMeshCount = 0;
+                return;
+            }
+
             NativeArray<SectionVertex> vertices = Output.GetVertexData<SectionVertex>();
-            NativeArray<ushort> shortIndices = Output.indexFormat == IndexFormat.UInt16 ? Output.GetIndexData<ushort>() : default;
-            NativeArray<uint> longIndices = Output.indexFormat == IndexFormat.UInt32 ? Output.GetIndexData<uint>() : default;
-
-            int3 nextFace = new int3(0, faceCounts.x, faceCounts.x + faceCounts.y);
-            for (int i = 0; i < Section.Volume; i++)
+            int vertexCursor = 0;
+            if (opaqueVertCount > 0)
             {
-                int faces = visibleFaces[i];
-                if (faces == 0)
-                    continue;
-                int3 local = Section.Local(i);
-                int cell = Neighborhood.Index(local.x + Neighborhood.Border, local.y + Neighborhood.Border, local.z + Neighborhood.Border);
-                ushort id = Blocks[cell];
-                int pass = (int)BlockInfos[id].Pass;
-                for (int face = 0; face < Faces.Count; face++)
-                {
-                    if ((faces & (1 << face)) == 0)
-                        continue;
-                    int faceIndex = nextFace[pass]++;
-                    WriteFace(faceIndex, cell, local, face, id, vertices, shortIndices, longIndices);
-                }
+                NativeArray<SectionVertex>.Copy(opaqueVertices.AsArray(), 0, vertices, vertexCursor, opaqueVertCount);
+                vertexCursor += opaqueVertCount;
+            }
+            if (cutoutVertCount > 0)
+            {
+                NativeArray<SectionVertex>.Copy(cutoutVertices.AsArray(), 0, vertices, vertexCursor, cutoutVertCount);
+                vertexCursor += cutoutVertCount;
+            }
+            if (transparentVertCount > 0)
+            {
+                NativeArray<SectionVertex>.Copy(transparentVertices.AsArray(), 0, vertices, vertexCursor, transparentVertCount);
             }
 
-            // Most sections only hold opaque blocks: one submesh, one material, one draw call.
-            int passMask = (faceCounts.x > 0 ? 1 : 0) | (faceCounts.y > 0 ? 2 : 0) | (faceCounts.z > 0 ? 4 : 0);
-            PassMask[0] = passMask;
-            Output.subMeshCount = math.countbits(passMask);
-            var bounds = new Bounds(new Vector3(8, 8, 8), new Vector3(16, 16, 16));
-            int firstFace = 0;
+            if (useUInt32)
+            {
+                NativeArray<uint> indices = Output.GetIndexData<uint>();
+                int quadCursor = 0;
+                WriteIndicesUInt32(indices, opaqueSplits, ref quadCursor);
+                WriteIndicesUInt32(indices, cutoutSplits, ref quadCursor);
+                WriteIndicesUInt32(indices, transparentSplits, ref quadCursor);
+            }
+            else
+            {
+                NativeArray<ushort> indices = Output.GetIndexData<ushort>();
+                int quadCursor = 0;
+                WriteIndicesUInt16(indices, opaqueSplits, ref quadCursor);
+                WriteIndicesUInt16(indices, cutoutSplits, ref quadCursor);
+                WriteIndicesUInt16(indices, transparentSplits, ref quadCursor);
+            }
+
+            Output.subMeshCount = math.countbits(mask);
             int subMeshIndex = 0;
-            for (int pass = 0; pass < 3; pass++)
+            int firstQuad = 0;
+            if (opaqueVertCount > 0)
             {
-                int count = faceCounts[pass];
-                if (count == 0)
-                    continue;
-                var subMesh = new SubMeshDescriptor(firstFace * 6, count * 6)
-                {
-                    bounds = bounds,
-                    firstVertex = firstFace * 4,
-                    vertexCount = count * 4,
-                };
-                Output.SetSubMesh(subMeshIndex++, subMesh, MeshUpdateFlags.DontRecalculateBounds | MeshUpdateFlags.DontValidateIndices | MeshUpdateFlags.DontNotifyMeshUsers);
-                firstFace += count;
+                int quadCount = opaqueVertCount >> 2;
+                SetPassSubMesh(subMeshIndex++, firstQuad, quadCount, tightBounds);
+                firstQuad += quadCount;
+            }
+            if (cutoutVertCount > 0)
+            {
+                int quadCount = cutoutVertCount >> 2;
+                SetPassSubMesh(subMeshIndex++, firstQuad, quadCount, tightBounds);
+                firstQuad += quadCount;
+            }
+            if (transparentVertCount > 0)
+            {
+                int quadCount = transparentVertCount >> 2;
+                SetPassSubMesh(subMeshIndex, firstQuad, quadCount, tightBounds);
             }
         }
 
-        /// <summary>Stores a bit per visible face for every block of the section, and counts them per pass.</summary>
-        int3 FindVisibleFaces(NativeArray<byte> visibleFaces)
+        private void BuildFaceDirection(
+            int faceIndex,
+            NativeArray<ulong> mergeKeys,
+            ref NativeList<SectionVertex> opaqueVertices,
+            ref NativeList<SectionVertex> cutoutVertices,
+            ref NativeList<SectionVertex> transparentVertices,
+            ref NativeList<byte> opaqueSplits,
+            ref NativeList<byte> cutoutSplits,
+            ref NativeList<byte> transparentSplits,
+            ref int3 boundsMin,
+            ref int3 boundsMax)
         {
-            int3 counts = 0;
-            for (int i = 0; i < Section.Volume; i++)
+            FaceFrame frame = FaceFrame.Of(faceIndex);
+            int3 sliceAxis = math.abs(frame.Normal);
+            int3 baseOrigin = new int3(
+                frame.U.x < 0 ? SectionGrid.Size - 1 : 0,
+                frame.U.y < 0 ? SectionGrid.Size - 1 : 0,
+                frame.U.z < 0 ? SectionGrid.Size - 1 : 0);
+
+            int stepNormal = NeighborhoodGrid.Offset(frame.Normal);
+            int stepSlice = NeighborhoodGrid.Offset(sliceAxis);
+            int stepU = NeighborhoodGrid.Offset(frame.U);
+            int stepV = NeighborhoodGrid.Offset(frame.V);
+
+            int baseCell = NeighborhoodGrid.Index(
+                baseOrigin.x + NeighborhoodGrid.BorderBlocks,
+                baseOrigin.y + NeighborhoodGrid.BorderBlocks,
+                baseOrigin.z + NeighborhoodGrid.BorderBlocks);
+
+            int descriptorCount = BlockDescriptors.Length;
+
+            for (int slice = 0; slice < SectionGrid.Size; slice++)
             {
-                int3 local = Section.Local(i);
-                int cell = Neighborhood.Index(local.x + Neighborhood.Border, local.y + Neighborhood.Border, local.z + Neighborhood.Border);
-                byte flags = Flags[cell];
-                if ((flags & (byte)BlockFlags.Visible) == 0)
-                    continue;
-                ushort id = Blocks[cell];
-                int faces = 0;
-                for (int face = 0; face < Faces.Count; face++)
+                int sliceCell = baseCell + slice * stepSlice;
+                int3 sliceOrigin = baseOrigin + slice * sliceAxis;
+                int greedyCount = 0;
+
+                for (int v = 0; v < SectionGrid.Size; v++)
                 {
-                    int neighbor = cell + Step(face);
-                    bool hidden = (Flags[neighbor] & (byte)BlockFlags.Opaque) != 0
-                        || ((flags & (byte)BlockFlags.HideSameNeighbor) != 0 && Blocks[neighbor] == id);
-                    if (!hidden)
-                        faces |= 1 << face;
+                    int rowCell = sliceCell + v * stepV;
+                    int rowOffset = v << 4;
+                    for (int u = 0; u < SectionGrid.Size; u++)
+                    {
+                        int cell = rowCell + u * stepU;
+                        byte cellFlags = Flags[cell];
+                        if ((cellFlags & (byte)BlockFlags.IsVisible) == 0)
+                        {
+                            mergeKeys[rowOffset + u] = 0UL;
+                            continue;
+                        }
+
+                        ushort blockId = Blocks[cell];
+                        int frontCell = cell + stepNormal;
+                        bool isHidden = (Flags[frontCell] & (byte)BlockFlags.IsOpaque) != 0
+                            || ((cellFlags & (byte)BlockFlags.HidesSameNeighbor) != 0 && Blocks[frontCell] == blockId);
+                        if (isHidden)
+                        {
+                            mergeKeys[rowOffset + u] = 0UL;
+                            continue;
+                        }
+
+                        byte occlusion = ComputeOcclusionCase(frontCell, stepU, stepV);
+                        byte layer = FaceTextureLayers[blockId * FaceDirections.Count + faceIndex];
+                        int pass = (int)(blockId < descriptorCount ? BlockDescriptors[blockId].Pass : RenderPass.Opaque);
+
+                        ComputeCornerLight(cell, frontCell, -stepU, -stepV, out int sky0, out int level0, out Color32 light0);
+                        ComputeCornerLight(cell, frontCell, -stepU, stepV, out int sky1, out int level1, out Color32 light1);
+                        ComputeCornerLight(cell, frontCell, stepU, stepV, out int sky2, out int level2, out Color32 light2);
+                        ComputeCornerLight(cell, frontCell, stepU, -stepV, out int sky3, out int level3, out Color32 light3);
+
+                        bool canMerge = IsGreedyMeshingEnabled
+                            && occlusion == 0
+                            && sky0 == sky1 && sky0 == sky2 && sky0 == sky3
+                            && AreColorsEqual(light0, light1)
+                            && AreColorsEqual(light0, light2)
+                            && AreColorsEqual(light0, light3);
+
+                        if (canMerge)
+                        {
+                            ulong key = 1UL
+                                | ((ulong)(uint)pass << 1)
+                                | ((ulong)layer << 3)
+                                | ((ulong)(uint)sky0 << 11)
+                                | ((ulong)light0.r << 16)
+                                | ((ulong)light0.g << 24)
+                                | ((ulong)light0.b << 32)
+                                | ((ulong)light0.a << 40);
+                            mergeKeys[rowOffset + u] = key;
+                            greedyCount++;
+                            continue;
+                        }
+
+                        mergeKeys[rowOffset + u] = 0UL;
+
+                        int3 corner0 = sliceOrigin + u * frame.U + v * frame.V + frame.Origin;
+                        int3 corner1 = corner0 + frame.V;
+                        int3 corner2 = corner1 + frame.U;
+                        int3 corner3 = corner0 + frame.U;
+                        ExpandBounds(corner0, corner2, ref boundsMin, ref boundsMax);
+
+                        int brightness0 = sky0 + level0;
+                        int brightness1 = sky1 + level1;
+                        int brightness2 = sky2 + level2;
+                        int brightness3 = sky3 + level3;
+                        byte split = (byte)(math.abs(brightness0 - brightness2) > math.abs(brightness1 - brightness3) ? 1 : 0);
+
+                        SectionVertex v0 = MakeVertex(corner0, 0, faceIndex, false, light0, layer, occlusion, (byte)sky0);
+                        SectionVertex v1 = MakeVertex(corner1, 1, faceIndex, false, light1, layer, occlusion, (byte)sky1);
+                        SectionVertex v2 = MakeVertex(corner2, 2, faceIndex, false, light2, layer, occlusion, (byte)sky2);
+                        SectionVertex v3 = MakeVertex(corner3, 3, faceIndex, false, light3, layer, occlusion, (byte)sky3);
+
+                        AppendQuad(
+                            pass,
+                            v0,
+                            v1,
+                            v2,
+                            v3,
+                            split,
+                            ref opaqueVertices,
+                            ref cutoutVertices,
+                            ref transparentVertices,
+                            ref opaqueSplits,
+                            ref cutoutSplits,
+                            ref transparentSplits);
+                    }
                 }
-                visibleFaces[i] = (byte)faces;
-                counts[(int)BlockInfos[id].Pass] += math.countbits(faces);
-            }
-            return counts;
-        }
 
-        void WriteFace(int faceIndex, int cell, int3 local, int face, ushort id,
-            NativeArray<SectionVertex> vertices, NativeArray<ushort> shortIndices, NativeArray<uint> longIndices)
-        {
-            FaceFrame frame = FaceFrame.Of(face);
-            int front = cell + Neighborhood.Offset(frame.Normal);
-            int stepU = Neighborhood.Offset(frame.U);
-            int stepV = Neighborhood.Offset(frame.V);
-            byte occlusion = OcclusionCase(front, stepU, stepV);
-            byte layer = (byte)math.min(FaceLayers[id * Faces.Count + face], 255);
-
-            int firstVertex = faceIndex * 4;
-            int4 brightness = 0;
-            for (int corner = 0; corner < 4; corner++)
-            {
-                int2 uv = FaceFrame.Corner(corner);
-                int3 position = local + frame.Origin + uv.x * frame.U + uv.y * frame.V;
-                CornerLight(cell, front, uv.x == 0 ? -stepU : stepU, uv.y == 0 ? -stepV : stepV, out int sky, out int level, out Color32 blockLight);
-                brightness[corner] = sky + level;
-                vertices[firstVertex + corner] = new SectionVertex
+                if (greedyCount == 0)
                 {
-                    X = (byte)position.x,
-                    Y = (byte)position.y,
-                    Z = (byte)position.z,
-                    Corner = (byte)(uv.x | (uv.y << 1)),
-                    BlockLight = blockLight,
-                    Layer = layer,
-                    Occlusion = occlusion,
-                    Sky = (byte)sky,
-                };
-            }
+                    continue;
+                }
 
-            // Split the quad along the diagonal whose corners are lit most alike, so a single bright or
-            // dark corner fades evenly instead of streaking across the face.
-            int split = math.abs(brightness.x - brightness.z) > math.abs(brightness.y - brightness.w) ? 1 : 0;
-            int firstIndex = faceIndex * 6;
-            WriteIndex(firstIndex + 0, firstVertex + split, shortIndices, longIndices);
-            WriteIndex(firstIndex + 1, firstVertex + split + 1, shortIndices, longIndices);
-            WriteIndex(firstIndex + 2, firstVertex + split + 2, shortIndices, longIndices);
-            WriteIndex(firstIndex + 3, firstVertex + split + 2, shortIndices, longIndices);
-            WriteIndex(firstIndex + 4, firstVertex + ((split + 3) & 3), shortIndices, longIndices);
-            WriteIndex(firstIndex + 5, firstVertex + split, shortIndices, longIndices);
+                for (int v = 0; v < SectionGrid.Size; v++)
+                {
+                    int rowOffset = v << 4;
+                    for (int u = 0; u < SectionGrid.Size; u++)
+                    {
+                        ulong key = mergeKeys[rowOffset + u];
+                        if (key == 0UL)
+                        {
+                            continue;
+                        }
+
+                        int width = 1;
+                        while (u + width < SectionGrid.Size && mergeKeys[rowOffset + u + width] == key)
+                        {
+                            width++;
+                        }
+
+                        int height = 1;
+                        while (v + height < SectionGrid.Size && RowMatchesKey(mergeKeys, u, width, v + height, key))
+                        {
+                            height++;
+                        }
+
+                        for (int clearV = v; clearV < v + height; clearV++)
+                        {
+                            int clearRow = clearV << 4;
+                            for (int clearU = u; clearU < u + width; clearU++)
+                            {
+                                mergeKeys[clearRow + clearU] = 0UL;
+                            }
+                        }
+
+                        int pass = (int)((key >> 1) & 3UL);
+                        byte layer = (byte)((key >> 3) & 0xFFUL);
+                        byte sky = (byte)((key >> 11) & 7UL);
+                        Color32 blockLight = new Color32(
+                            (byte)((key >> 16) & 0xFFUL),
+                            (byte)((key >> 24) & 0xFFUL),
+                            (byte)((key >> 32) & 0xFFUL),
+                            (byte)((key >> 40) & 0xFFUL));
+
+                        int3 corner0 = sliceOrigin + u * frame.U + v * frame.V + frame.Origin;
+                        int3 corner1 = corner0 + height * frame.V;
+                        int3 corner2 = corner1 + width * frame.U;
+                        int3 corner3 = corner0 + width * frame.U;
+                        ExpandBounds(corner0, corner2, ref boundsMin, ref boundsMax);
+
+                        SectionVertex v0 = MakeVertex(corner0, 0, faceIndex, true, blockLight, layer, 0, sky);
+                        SectionVertex v1 = MakeVertex(corner1, 1, faceIndex, true, blockLight, layer, 0, sky);
+                        SectionVertex v2 = MakeVertex(corner2, 2, faceIndex, true, blockLight, layer, 0, sky);
+                        SectionVertex v3 = MakeVertex(corner3, 3, faceIndex, true, blockLight, layer, 0, sky);
+
+                        AppendQuad(
+                            pass,
+                            v0,
+                            v1,
+                            v2,
+                            v3,
+                            0,
+                            ref opaqueVertices,
+                            ref cutoutVertices,
+                            ref transparentVertices,
+                            ref opaqueSplits,
+                            ref cutoutSplits,
+                            ref transparentSplits);
+                    }
+                }
+            }
         }
 
-        /// <summary>
-        /// Smooth lighting: the brightest of the front block and the blocks around this corner that
-        /// light can reach it from (see <see cref="LightConnections"/>). Flat lighting: the front block.
-        /// Block light of a different color that is just as bright mixes in, so every face sharing the
-        /// corner lights it the same, instead of each keeping the color of its own front block.
-        /// </summary>
-        void CornerLight(int cell, int front, int towardU, int towardV, out int sky, out int level, out Color32 blockLight)
+        private void ComputeCornerLight(int cell, int frontCell, int towardU, int towardV, out int sky, out int level, out Color32 blockLight)
         {
             sky = 0;
             level = 0;
             int3 colors = 0;
             int count = 0;
-            Brightest(front, ref sky, ref level, ref colors, ref count);
-            if (SmoothLighting)
+            SampleBrightest(frontCell, ref sky, ref level, ref colors, ref count);
+
+            if (HasSmoothLighting)
             {
-                int frontU = front + towardU;
-                int frontV = front + towardV;
+                int frontU = frontCell + towardU;
+                int frontV = frontCell + towardV;
                 int ownU = cell + towardU;
                 int ownV = cell + towardV;
                 int frontUV = frontU + towardV;
                 int ownUV = ownU + towardV;
-                int passable = PassesLight(frontU) | (PassesLight(frontV) << 1) | (PassesLight(ownU) << 2)
-                    | (PassesLight(ownV) << 3) | (PassesLight(frontUV) << 4) | (PassesLight(ownUV) << 5);
+                int passableMask = AllowsLightBit(frontU)
+                    | (AllowsLightBit(frontV) << 1)
+                    | (AllowsLightBit(ownU) << 2)
+                    | (AllowsLightBit(ownV) << 3)
+                    | (AllowsLightBit(frontUV) << 4)
+                    | (AllowsLightBit(ownUV) << 5);
 
-                int connected = LightConnections.Table[passable];
-                if ((connected & 1) != 0) Brightest(frontU, ref sky, ref level, ref colors, ref count);
-                if ((connected & 2) != 0) Brightest(frontV, ref sky, ref level, ref colors, ref count);
-                if ((connected & 4) != 0) Brightest(ownU, ref sky, ref level, ref colors, ref count);
-                if ((connected & 8) != 0) Brightest(ownV, ref sky, ref level, ref colors, ref count);
-                if ((connected & 16) != 0) Brightest(frontUV, ref sky, ref level, ref colors, ref count);
-                if ((connected & 32) != 0) Brightest(ownUV, ref sky, ref level, ref colors, ref count);
+                int connectedMask = ConnectionTable[passableMask];
+                if ((connectedMask & 1) != 0)
+                {
+                    SampleBrightest(frontU, ref sky, ref level, ref colors, ref count);
+                }
+                if ((connectedMask & 2) != 0)
+                {
+                    SampleBrightest(frontV, ref sky, ref level, ref colors, ref count);
+                }
+                if ((connectedMask & 4) != 0)
+                {
+                    SampleBrightest(ownU, ref sky, ref level, ref colors, ref count);
+                }
+                if ((connectedMask & 8) != 0)
+                {
+                    SampleBrightest(ownV, ref sky, ref level, ref colors, ref count);
+                }
+                if ((connectedMask & 16) != 0)
+                {
+                    SampleBrightest(frontUV, ref sky, ref level, ref colors, ref count);
+                }
+                if ((connectedMask & 32) != 0)
+                {
+                    SampleBrightest(ownUV, ref sky, ref level, ref colors, ref count);
+                }
             }
 
-            // The average color of the brightest blocks, scaled by how bright they are.
-            int3 color = count > 0 ? colors * level / (count * LightJob.MaxLevel) : 0;
-            blockLight = new Color32((byte)color.x, (byte)color.y, (byte)color.z, (byte)(count > 0 ? 255 : 0));
+            if (count > 0)
+            {
+                uint reciprocal = FixedPointReciprocal20(count);
+                int r = (int)(((uint)(colors.x * level) * reciprocal) >> 20);
+                int g = (int)(((uint)(colors.y * level) * reciprocal) >> 20);
+                int b = (int)(((uint)(colors.z * level) * reciprocal) >> 20);
+                blockLight = new Color32((byte)r, (byte)g, (byte)b, 255);
+            }
+            else
+            {
+                blockLight = new Color32(0, 0, 0, 0);
+            }
         }
 
-        void Brightest(int cell, ref int sky, ref int level, ref int3 colors, ref int count)
+        private void SampleBrightest(int cell, ref int sky, ref int level, ref int3 colors, ref int count)
         {
             sky = math.max(sky, Sky[cell]);
-            int light = BlockLight[cell];
-            int candidate = light & 7;
-            if (candidate == 0 || candidate < level)
-                return;
-            if (candidate > level)
+            int packedLight = BlockLight[cell];
+            int candidateLevel = packedLight & 7;
+            if (candidateLevel == 0 || candidateLevel < level)
             {
-                level = candidate;
+                return;
+            }
+            if (candidateLevel > level)
+            {
+                level = candidateLevel;
                 colors = 0;
                 count = 0;
             }
-            Color32 color = LightColors[math.min(light >> 3, LightColors.Length - 1)];
+            int paletteIndex = math.min(packedLight >> 3, LightPalette.Length - 1);
+            Color32 color = LightPalette[paletteIndex];
             colors += new int3(color.r, color.g, color.b);
             count++;
         }
 
-        /// <summary>
-        /// Which of the 8 blocks around the front block, in the face's plane, are solid: one bit each,
-        /// row by row from the (-U, -V) corner. The shader draws the matching prebaked shadow tile.
-        /// </summary>
-        byte OcclusionCase(int front, int stepU, int stepV)
+        private byte ComputeOcclusionCase(int frontCell, int stepU, int stepV)
         {
-            return (byte)(IsOpaque(front - stepU - stepV)
-                | (IsOpaque(front - stepV) << 1)
-                | (IsOpaque(front + stepU - stepV) << 2)
-                | (IsOpaque(front - stepU) << 3)
-                | (IsOpaque(front + stepU) << 4)
-                | (IsOpaque(front - stepU + stepV) << 5)
-                | (IsOpaque(front + stepV) << 6)
-                | (IsOpaque(front + stepU + stepV) << 7));
+            return (byte)(IsOpaqueBit(frontCell - stepU - stepV)
+                | (IsOpaqueBit(frontCell - stepV) << 1)
+                | (IsOpaqueBit(frontCell + stepU - stepV) << 2)
+                | (IsOpaqueBit(frontCell - stepU) << 3)
+                | (IsOpaqueBit(frontCell + stepU) << 4)
+                | (IsOpaqueBit(frontCell - stepU + stepV) << 5)
+                | (IsOpaqueBit(frontCell + stepV) << 6)
+                | (IsOpaqueBit(frontCell + stepU + stepV) << 7));
         }
 
-        int PassesLight(int cell) => (Flags[cell] & (byte)BlockFlags.LightPasses) != 0 ? 1 : 0;
-
-        int IsOpaque(int cell) => (Flags[cell] & (byte)BlockFlags.Opaque) != 0 ? 1 : 0;
-
-        static int Step(int face) => face switch
+        private void SetPassSubMesh(int subMeshIndex, int firstQuad, int quadCount, Bounds bounds)
         {
-            (int)Face.Right => Neighborhood.StepX,
-            (int)Face.Left => -Neighborhood.StepX,
-            (int)Face.Up => Neighborhood.StepY,
-            (int)Face.Down => -Neighborhood.StepY,
-            (int)Face.Forward => Neighborhood.StepZ,
-            _ => -Neighborhood.StepZ,
-        };
+            var descriptor = new SubMeshDescriptor(firstQuad * 6, quadCount * 6)
+            {
+                bounds = bounds,
+                firstVertex = firstQuad * 4,
+                vertexCount = quadCount * 4,
+            };
+            Output.SetSubMesh(
+                subMeshIndex,
+                descriptor,
+                MeshUpdateFlags.DontRecalculateBounds | MeshUpdateFlags.DontValidateIndices | MeshUpdateFlags.DontNotifyMeshUsers);
+        }
 
-        static void WriteIndex(int at, int vertex, NativeArray<ushort> shortIndices, NativeArray<uint> longIndices)
+        private int AllowsLightBit(int cell) => (Flags[cell] & (byte)BlockFlags.AllowsLight) != 0 ? 1 : 0;
+
+        private int IsOpaqueBit(int cell) => (Flags[cell] & (byte)BlockFlags.IsOpaque) != 0 ? 1 : 0;
+
+        private static bool RowMatchesKey(NativeArray<ulong> mergeKeys, int startU, int width, int rowV, ulong key)
         {
-            if (shortIndices.IsCreated)
-                shortIndices[at] = (ushort)vertex;
+            int rowOffset = rowV << 4;
+            for (int u = startU; u < startU + width; u++)
+            {
+                if (mergeKeys[rowOffset + u] != key)
+                {
+                    return false;
+                }
+            }
+            return true;
+        }
+
+        private static bool AreColorsEqual(Color32 a, Color32 b)
+        {
+            return a.r == b.r && a.g == b.g && a.b == b.b && a.a == b.a;
+        }
+
+        private static void ExpandBounds(int3 cornerA, int3 cornerB, ref int3 boundsMin, ref int3 boundsMax)
+        {
+            boundsMin = math.min(boundsMin, math.min(cornerA, cornerB));
+            boundsMax = math.max(boundsMax, math.max(cornerA, cornerB));
+        }
+
+        private static SectionVertex MakeVertex(
+            int3 position,
+            int cornerIndex,
+            int faceIndex,
+            bool isGreedy,
+            Color32 blockLight,
+            byte layer,
+            byte occlusion,
+            byte sky)
+        {
+            return new SectionVertex
+            {
+                X = (byte)position.x,
+                Y = (byte)position.y,
+                Z = (byte)position.z,
+                CornerAndFace = SectionVertex.PackCornerAndFace(cornerIndex, faceIndex, isGreedy),
+                BlockLight = blockLight,
+                Layer = layer,
+                Occlusion = occlusion,
+                Sky = sky,
+                Unused = 0,
+            };
+        }
+
+        private static void AppendQuad(
+            int pass,
+            SectionVertex v0,
+            SectionVertex v1,
+            SectionVertex v2,
+            SectionVertex v3,
+            byte split,
+            ref NativeList<SectionVertex> opaqueVertices,
+            ref NativeList<SectionVertex> cutoutVertices,
+            ref NativeList<SectionVertex> transparentVertices,
+            ref NativeList<byte> opaqueSplits,
+            ref NativeList<byte> cutoutSplits,
+            ref NativeList<byte> transparentSplits)
+        {
+            if (pass == (int)RenderPass.Opaque)
+            {
+                opaqueVertices.Add(v0);
+                opaqueVertices.Add(v1);
+                opaqueVertices.Add(v2);
+                opaqueVertices.Add(v3);
+                opaqueSplits.Add(split);
+            }
+            else if (pass == (int)RenderPass.Cutout)
+            {
+                cutoutVertices.Add(v0);
+                cutoutVertices.Add(v1);
+                cutoutVertices.Add(v2);
+                cutoutVertices.Add(v3);
+                cutoutSplits.Add(split);
+            }
             else
-                longIndices[at] = (uint)vertex;
+            {
+                transparentVertices.Add(v0);
+                transparentVertices.Add(v1);
+                transparentVertices.Add(v2);
+                transparentVertices.Add(v3);
+                transparentSplits.Add(split);
+            }
         }
+
+        private static void WriteIndicesUInt16(NativeArray<ushort> indices, NativeList<byte> splits, ref int quadCursor)
+        {
+            for (int splitIndex = 0; splitIndex < splits.Length; splitIndex++)
+            {
+                int firstVertex = quadCursor * 4;
+                int firstIndex = quadCursor * 6;
+                int split = splits[splitIndex];
+                indices[firstIndex + 0] = (ushort)(firstVertex + split);
+                indices[firstIndex + 1] = (ushort)(firstVertex + split + 1);
+                indices[firstIndex + 2] = (ushort)(firstVertex + split + 2);
+                indices[firstIndex + 3] = (ushort)(firstVertex + split + 2);
+                indices[firstIndex + 4] = (ushort)(firstVertex + ((split + 3) & 3));
+                indices[firstIndex + 5] = (ushort)(firstVertex + split);
+                quadCursor++;
+            }
+        }
+
+        private static void WriteIndicesUInt32(NativeArray<uint> indices, NativeList<byte> splits, ref int quadCursor)
+        {
+            for (int splitIndex = 0; splitIndex < splits.Length; splitIndex++)
+            {
+                int firstVertex = quadCursor * 4;
+                int firstIndex = quadCursor * 6;
+                int split = splits[splitIndex];
+                indices[firstIndex + 0] = (uint)(firstVertex + split);
+                indices[firstIndex + 1] = (uint)(firstVertex + split + 1);
+                indices[firstIndex + 2] = (uint)(firstVertex + split + 2);
+                indices[firstIndex + 3] = (uint)(firstVertex + split + 2);
+                indices[firstIndex + 4] = (uint)(firstVertex + ((split + 3) & 3));
+                indices[firstIndex + 5] = (uint)(firstVertex + split);
+                quadCursor++;
+            }
+        }
+
+        /// <summary>Bit-exact ceil(2^20 / (count * 7)) for count in 1..7 and numerator in 0..12495.</summary>
+        private static uint FixedPointReciprocal20(int count) => count switch
+        {
+            1 => 149797u,
+            2 => 74899u,
+            3 => 49933u,
+            4 => 37450u,
+            5 => 29960u,
+            6 => 24967u,
+            _ => 21400u,
+        };
     }
 }

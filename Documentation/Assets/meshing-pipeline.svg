@@ -1,0 +1,106 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 720" width="1280" height="720" role="img">
+  <title>BlockyMesher 2.0 Meshing Pipeline</title>
+  <desc>Left-to-right Burst and WebGL frame-budgeted meshing pipeline showing direct 64 KB neighborhood snapshot copy, LightJob branching into hybrid greedy MeshJob and bitmask CollisionJobs, GPU and PhysX presentation, and bounded pool reuse.</desc>
+
+  <defs>
+    <pattern id="dot-grid" width="24" height="24" patternUnits="userSpaceOnUse">
+      <circle cx="12" cy="12" r="1" fill="#E2E8F0" />
+    </pattern>
+    <marker id="arrow" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="#475569" />
+    </marker>
+    <style>
+      .sans { font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif; }
+      .mono { font-family: 'JetBrains Mono', 'Cascadia Mono', 'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, monospace; }
+      .title { font-size: 28px; font-weight: 700; fill: #0F172A; }
+      .subtitle { font-size: 14px; font-weight: 400; fill: #475569; }
+      .lane { font-size: 12px; font-weight: 600; fill: #64748B; letter-spacing: 0.8px; }
+      .card-title { font-size: 16px; font-weight: 600; fill: #0F172A; }
+      .card-sub { font-size: 13px; font-weight: 400; fill: #475569; }
+      .edge { font-size: 12px; font-weight: 500; fill: #475569; }
+      .badge-neutral { font-size: 12px; font-weight: 600; fill: #475569; letter-spacing: 0.6px; }
+      .pill-sky { font-size: 12px; font-weight: 600; fill: #1D4ED8; }
+      .pill-indigo { font-size: 12px; font-weight: 600; fill: #4338CA; }
+      .pill-emerald { font-size: 12px; font-weight: 600; fill: #047857; }
+    </style>
+  </defs>
+
+  <rect x="0" y="0" width="1280" height="720" rx="12" fill="#F8FAFC" stroke="#CBD5E1" stroke-width="1" />
+  <rect x="0" y="0" width="1280" height="720" rx="12" fill="url(#dot-grid)" />
+
+  <text x="640" y="64" text-anchor="middle" class="sans title">BlockyMesher 2.0 Meshing Pipeline</text>
+  <text x="640" y="92" text-anchor="middle" class="sans subtitle">Direct 64 KB neighborhood copy, Burst worker DAG, and WebGL frame-budgeted presentation</text>
+
+  <text x="188" y="148" text-anchor="middle" class="mono lane">01 / MAIN THREAD SNAPSHOT</text>
+  <text x="1064" y="148" text-anchor="middle" class="mono lane">03 / GPU &amp; PHYSICS PRESENT</text>
+
+  <rect x="368" y="152" width="472" height="440" rx="12" fill="#F1F5F9" fill-opacity="0.8" stroke="#94A3B8" stroke-width="1.25" stroke-dasharray="6 4" />
+  <rect x="422" y="140" width="364" height="24" rx="12" fill="#FFFFFF" stroke="#94A3B8" stroke-width="1.25" />
+  <text x="604" y="156" text-anchor="middle" class="mono badge-neutral">02 / BURST WORKER / WEBGL BUDGET CHAIN</text>
+
+  <line x1="188" y1="344" x2="188" y2="396" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)" />
+  <text x="200" y="376" class="mono edge">CopyNeighborhood</text>
+
+  <path d="M 320 464 L 336 464 Q 344 464 344 456 L 344 244 Q 344 236 352 236 L 420 236" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)" />
+
+  <line x1="620" y1="288" x2="620" y2="324" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)" />
+  <text x="632" y="312" class="mono edge">lightHandle</text>
+  <path d="M 452 288 L 452 296 Q 452 304 444 304 L 404 304 Q 396 304 396 312 L 396 508 Q 396 516 404 516 L 420 516" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)" />
+
+  <path d="M 816 380 L 856 380 Q 864 380 864 372 L 864 244 Q 864 236 872 236 L 900 236" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)" />
+  <path d="M 816 516 L 872 516 Q 880 516 880 508 L 880 388 Q 880 380 888 380 L 900 380" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)" />
+
+  <line x1="1064" y1="288" x2="1064" y2="324" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)" />
+  <line x1="1064" y1="432" x2="1064" y2="460" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)" />
+
+  <path d="M 1064 568 L 1064 636 Q 1064 644 1056 644 L 196 644 Q 188 644 188 636 L 188 532" fill="none" stroke="#475569" stroke-width="1.5" stroke-dasharray="5 4" marker-end="url(#arrow)" />
+  <text x="626" y="630" text-anchor="middle" class="mono edge">SectionBuild &amp; Object Pool Reuse (0 B steady-state GC)</text>
+
+  <rect x="56" y="216" width="264" height="128" rx="8" fill="#EFF6FF" stroke="#3B82F6" stroke-width="1.5" />
+  <text x="188" y="248" text-anchor="middle" class="sans card-title">BlockStorage + Scheduler</text>
+  <text x="188" y="270" text-anchor="middle" class="sans card-sub">Urgent edits isolate from stream</text>
+  <rect x="72" y="288" width="232" height="36" rx="6" fill="#DBEAFE" stroke="#3B82F6" stroke-width="1" />
+  <text x="188" y="310" text-anchor="middle" class="mono pill-sky">Min-Heap | BuildUrgent()</text>
+
+  <rect x="56" y="400" width="264" height="128" rx="8" fill="#EFF6FF" stroke="#3B82F6" stroke-width="1.5" />
+  <text x="188" y="432" text-anchor="middle" class="sans card-title">64 KB 32x32x32 Copy</text>
+  <text x="188" y="454" text-anchor="middle" class="sans card-sub">Direct slice copy (0 GatherJob)</text>
+  <rect x="72" y="472" width="232" height="36" rx="6" fill="#DBEAFE" stroke="#3B82F6" stroke-width="1" />
+  <text x="188" y="494" text-anchor="middle" class="mono pill-sky">16^3 core + 8-block halo</text>
+
+  <rect x="424" y="184" width="392" height="104" rx="8" fill="#EEF2FF" stroke="#6366F1" stroke-width="1.5" />
+  <text x="620" y="214" text-anchor="middle" class="sans card-title">LightJob</text>
+  <text x="620" y="236" text-anchor="middle" class="sans card-sub">32^3 BFS skylight + 16-color emitters</text>
+  <rect x="444" y="248" width="352" height="28" rx="6" fill="#E0E7FF" stroke="#6366F1" stroke-width="1" />
+  <text x="620" y="266" text-anchor="middle" class="mono pill-indigo">Writes Flags, Sky, BlockLight (0..7)</text>
+
+  <rect x="424" y="328" width="392" height="104" rx="8" fill="#EEF2FF" stroke="#6366F1" stroke-width="1.5" />
+  <text x="620" y="358" text-anchor="middle" class="sans card-title">MeshJob</text>
+  <text x="620" y="380" text-anchor="middle" class="sans card-sub">Hybrid greedy AO==0, 12 B/vert</text>
+  <rect x="444" y="392" width="352" height="28" rx="6" fill="#E0E7FF" stroke="#6366F1" stroke-width="1" />
+  <text x="620" y="410" text-anchor="middle" class="mono pill-indigo">UNorm8x4 x 3 | Tight Bounds | 3 Passes</text>
+
+  <rect x="424" y="464" width="392" height="104" rx="8" fill="#EEF2FF" stroke="#6366F1" stroke-width="1.5" />
+  <text x="620" y="494" text-anchor="middle" class="sans card-title">CollisionJobs</text>
+  <text x="620" y="516" text-anchor="middle" class="sans card-sub">16-bit bitmask mesh or box merge</text>
+  <rect x="444" y="528" width="352" height="28" rx="6" fill="#E0E7FF" stroke="#6366F1" stroke-width="1" />
+  <text x="620" y="546" text-anchor="middle" class="mono pill-indigo">0 dynamic axis indexing | PhysX input</text>
+
+  <rect x="904" y="184" width="320" height="104" rx="8" fill="#ECFDF5" stroke="#10B981" stroke-width="1.5" />
+  <text x="1064" y="214" text-anchor="middle" class="sans card-title">Mesh.MeshData -&gt; GPU</text>
+  <text x="1064" y="236" text-anchor="middle" class="sans card-sub">Zero-copy upload to MeshRenderer</text>
+  <rect x="924" y="248" width="280" height="28" rx="6" fill="#D1FAE5" stroke="#10B981" stroke-width="1" />
+  <text x="1064" y="266" text-anchor="middle" class="mono pill-emerald">UploadMeshData(true) | 0 B GC</text>
+
+  <rect x="904" y="328" width="320" height="104" rx="8" fill="#ECFDF5" stroke="#10B981" stroke-width="1.5" />
+  <text x="1064" y="358" text-anchor="middle" class="sans card-title">Budgeted PhysX Cook</text>
+  <text x="1064" y="380" text-anchor="middle" class="sans card-sub">CookColliderJob obeys frame budget</text>
+  <rect x="924" y="392" width="280" height="28" rx="6" fill="#D1FAE5" stroke="#10B981" stroke-width="1" />
+  <text x="1064" y="410" text-anchor="middle" class="mono pill-emerald">&lt;= FrameBudgetMs | Box Trim</text>
+
+  <rect x="904" y="464" width="320" height="104" rx="8" fill="#ECFDF5" stroke="#10B981" stroke-width="1.5" />
+  <text x="1064" y="494" text-anchor="middle" class="sans card-title">Bounded Idle-Trimmed Pools</text>
+  <text x="1064" y="516" text-anchor="middle" class="sans card-sub">SectionBuild &amp; SectionObject reuse</text>
+  <rect x="924" y="528" width="280" height="28" rx="6" fill="#D1FAE5" stroke="#10B981" stroke-width="1" />
+  <text x="1064" y="546" text-anchor="middle" class="mono pill-emerald">Max 64 objs | Retain 16 idle</text>
+</svg>

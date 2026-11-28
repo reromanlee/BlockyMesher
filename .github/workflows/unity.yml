@@ -1,0 +1,160 @@
+name: Unity
+
+on:
+  workflow_call:
+    outputs:
+      did-run:
+        description: True when Unity tests and sample player builds executed with a configured license.
+        value: ${{ jobs.license.outputs.has-license }}
+
+permissions:
+  contents: read
+
+env:
+  UNITY_LICENSE: ${{ secrets.UNITY_LICENSE }}
+  UNITY_EMAIL: ${{ secrets.UNITY_EMAIL }}
+  UNITY_PASSWORD: ${{ secrets.UNITY_PASSWORD }}
+  UNITY_SERIAL: ${{ secrets.UNITY_SERIAL }}
+
+jobs:
+  license:
+    name: Check Unity license
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      has-license: ${{ steps.check.outputs.has-license }}
+    steps:
+      - name: Check Unity license secrets
+        id: check
+        run: |
+          if [ -n "$UNITY_LICENSE" ] || { [ -n "$UNITY_SERIAL" ] && [ -n "$UNITY_EMAIL" ] && [ -n "$UNITY_PASSWORD" ]; }; then
+            echo "has-license=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice::UNITY_LICENSE secret is not configured; skipping Unity tests and sample player builds."
+            echo "has-license=false" >> "$GITHUB_OUTPUT"
+          fi
+
+  tests:
+    name: Tests
+    needs: license
+    if: needs.license.outputs.has-license == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      checks: write
+    strategy:
+      fail-fast: false
+      matrix:
+        unityVersion:
+          - 2022.3.62f3
+          - 6000.5.11f1
+    steps:
+      - name: Free disk space for the Unity image
+        uses: jlumbroso/free-disk-space@ceedf095f4ec1a097402bc6bd80831f2e1a6fde6 # v2.0.0
+        with:
+          large-packages: false
+
+      - name: Check out the repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set the Unity version of the project
+        env:
+          UNITY_VERSION: ${{ matrix.unityVersion }}
+        run: |
+          mkdir -p UnityProject/ProjectSettings UnityProject/Assets
+          printf 'm_EditorVersion: %s\n' "$UNITY_VERSION" > UnityProject/ProjectSettings/ProjectVersion.txt
+
+      - name: Restore the Library folder
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: UnityProject/Library
+          key: Library-tests-${{ matrix.unityVersion }}-${{ hashFiles('UnityPackage/**', 'UnityProject/**') }}
+          restore-keys: Library-tests-${{ matrix.unityVersion }}-
+
+      - name: Run the edit and play mode tests
+        uses: game-ci/unity-test-runner@32e57712352b500e17974b245a6dce9e11a73213 # v4.4.0
+        env:
+          # Code coverage crashes play mode tests on Unity 6, see game-ci/unity-test-runner#301.
+          GAME_CI_COVERAGE_ENABLED: false
+        with:
+          unityVersion: ${{ matrix.unityVersion }}
+          cliVersion: v0.1.69
+          projectPath: UnityProject
+          testMode: all
+          githubToken: ${{ github.token }}
+          checkName: Test results on ${{ matrix.unityVersion }}
+
+      - name: Check that the package compiles without warnings
+        if: always()
+        run: |
+          warnings=$(grep -hs "warning CS" artifacts/*.log | grep -e "UnityPackage" -e "Packages/com\.reromanlee\.blockymesher" | sort -u || true)
+          if [ -n "$warnings" ]; then
+            echo "$warnings"
+            echo "::error::The package compiled with warnings."
+            exit 1
+          fi
+
+      - name: Upload the test results and timings
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: test-results-${{ matrix.unityVersion }}
+          path: artifacts
+          retention-days: 7
+
+  builds:
+    name: Build
+    needs: license
+    if: needs.license.outputs.has-license == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        unityVersion:
+          - 2022.3.62f3
+          - 6000.5.11f1
+        targetPlatform:
+          - WebGL
+          - StandaloneLinux64
+    steps:
+      - name: Free disk space for the Unity image
+        uses: jlumbroso/free-disk-space@ceedf095f4ec1a097402bc6bd80831f2e1a6fde6 # v2.0.0
+        with:
+          large-packages: false
+
+      - name: Check out the repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set the Unity version of the project
+        env:
+          UNITY_VERSION: ${{ matrix.unityVersion }}
+        run: |
+          mkdir -p UnityProject/ProjectSettings UnityProject/Assets
+          printf 'm_EditorVersion: %s\n' "$UNITY_VERSION" > UnityProject/ProjectSettings/ProjectVersion.txt
+
+      - name: Strip test-only packages from the project manifest
+        run: |
+          manifest=UnityProject/Packages/manifest.json
+          jq 'del(.dependencies["com.unity.test-framework"], .dependencies["com.unity.test-framework.performance"]) | del(.testables)' "$manifest" > manifest.tmp
+          mv manifest.tmp "$manifest"
+
+      - name: Add the package samples to the project
+        run: cp -r UnityPackage/Samples~ UnityProject/Assets/Samples
+
+      - name: Restore the Library folder
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: UnityProject/Library
+          key: Library-build-${{ matrix.targetPlatform }}-${{ matrix.unityVersion }}-${{ hashFiles('UnityPackage/**', 'UnityProject/**') }}
+          restore-keys: Library-build-${{ matrix.targetPlatform }}-${{ matrix.unityVersion }}-
+
+      - name: Build the player
+        uses: game-ci/unity-builder@adaf7cd8f42fd48fbbf2d4f5f67ca30d87f819f1 # v5.0.1
+        with:
+          unityVersion: ${{ matrix.unityVersion }}
+          targetPlatform: ${{ matrix.targetPlatform }}
+          projectPath: UnityProject
+          buildMethod: reromanlee.BlockyMesher.ContinuousIntegration.PlayerBuild.Build
+          versioning: None

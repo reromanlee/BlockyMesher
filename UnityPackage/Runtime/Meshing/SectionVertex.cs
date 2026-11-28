@@ -6,31 +6,37 @@ using UnityEngine.Rendering;
 namespace reromanlee.BlockyMesher.Meshing
 {
     /// <summary>
-    /// One corner of a face in 12 bytes. Every value is a small whole number stored as a normalized
-    /// byte; the shader multiplies by 255 to get it back. Unity wants the attributes in
-    /// <see cref="VertexAttribute"/> order, hence position, color, then texture coordinates.
+    /// Packed 12-byte vertex stored as three UNorm8x4 attributes.
+    /// CornerAndFace packs corner index (bits 0..1), face direction (bits 2..4), and greedy flag (bit 5).
     /// </summary>
     [StructLayout(LayoutKind.Sequential)]
     internal struct SectionVertex
     {
         public const int Size = 12;
+        public const int GreedyFlagBit = 1 << 5;
 
-        // POSITION: where the corner is in its section (0..16), and which texture corner it is.
         public byte X;
         public byte Y;
         public byte Z;
-        public byte Corner;
+        public byte CornerAndFace;
 
-        // COLOR: block light, its color already scaled by its level.
         public Color32 BlockLight;
 
-        // TEXCOORD0: texture array layer, ambient occlusion case (0..255) and sky light level (0..7).
         public byte Layer;
         public byte Occlusion;
         public byte Sky;
         public byte Unused;
 
-        public static NativeArray<VertexAttributeDescriptor> Attributes(Allocator allocator)
+        public int CornerIndex => CornerAndFace & 3;
+        public int FaceIndex => (CornerAndFace >> 2) & 7;
+        public bool IsGreedy => (CornerAndFace & GreedyFlagBit) != 0;
+
+        public static byte PackCornerAndFace(int cornerIndex, int faceIndex, bool isGreedy)
+        {
+            return (byte)((cornerIndex & 3) | ((faceIndex & 7) << 2) | (isGreedy ? GreedyFlagBit : 0));
+        }
+
+        public static NativeArray<VertexAttributeDescriptor> CreateAttributes(Allocator allocator)
         {
             var attributes = new NativeArray<VertexAttributeDescriptor>(3, allocator, NativeArrayOptions.UninitializedMemory);
             attributes[0] = new VertexAttributeDescriptor(VertexAttribute.Position, VertexAttributeFormat.UNorm8, 4);

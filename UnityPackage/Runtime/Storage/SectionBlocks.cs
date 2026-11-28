@@ -3,8 +3,8 @@ using Unity.Collections;
 namespace reromanlee.BlockyMesher.Storage
 {
     /// <summary>
-    /// The blocks of one section. Most sections are a single block type (open sky, deep stone),
-    /// and those store just that id instead of 4096 copies of it.
+    /// Block storage for a single 16x16x16 section. Uniform sections store only UniformId with no
+    /// native allocation; mixed sections allocate a 4096-element NativeArray of block IDs.
     /// </summary>
     internal struct SectionBlocks
     {
@@ -13,6 +13,6 @@ namespace reromanlee.BlockyMesher.Storage
 
         public bool IsUniform => !Blocks.IsCreated;
 
-        public ushort this[int index] => IsUniform ? UniformId : Blocks[index];
+        public ushort this[int blockIndex] => IsUniform ? UniformId : Blocks[blockIndex];
     }
 }

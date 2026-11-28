@@ -2,8 +2,7 @@
     "name": "reromanlee.BlockyMesher.Samples.Raft",
     "rootNamespace": "reromanlee.BlockyMesher.Samples",
     "references": [
-        "reromanlee.BlockyMesher",
-        "Unity.InputSystem"
+        "reromanlee.BlockyMesher"
     ],
     "includePlatforms": [],
     "excludePlatforms": [],

@@ -1,6 +1,18 @@
-## IDE - Rider
-.idea/
-*.sln.iml
+## OS generated files
+*/.DS_Store
+*/Thumbs.db
+
+## Local agent state
+.claude/
+.agents/
+
+## NuGet packages
+*.nupkg
+
+## .NET build output
+DotNet/**/bin/
+DotNet/**/obj/
+DotNet/**/TestResults/
 
 ## IDE - Visual Studio
 .vs/
@@ -15,12 +27,26 @@
 !.vscode/tasks.json
 !.vscode/launch.json
 
-## NuGet Packages
-*.nupkg
+## IDE - Rider
+.idea/
+*.sln.iml
 
-## OS generated files
-*/.DS_Store
-*/Thumbs.db
-
-## Claude Code (local only)
-.claude/
+## UnityProject generated files
+/UnityProject/Build/
+/UnityProject/Builds/
+/UnityProject/Library/
+/UnityProject/Logs/
+/UnityProject/MemoryCaptures/
+/UnityProject/Obj/
+/UnityProject/obj/
+/UnityProject/Packages/packages-lock.json
+/UnityProject/ProjectSettings/
+/UnityProject/Temp/
+/UnityProject/UserSettings/
+/UnityProject/*.csproj
+/UnityProject/*.sln
+/UnityProject/*.slnx
+/UnityProject/.vsconfig
+/UnityProject/Assets/Samples/
+/UnityProject/Assets/Samples.meta
+/UnityProject/BlockyMesherPreviews/
