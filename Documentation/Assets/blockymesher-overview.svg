@@ -1,0 +1,128 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 720" width="1280" height="720" role="img">
+  <title>BlockyMesher 2.0 Architecture Overview</title>
+  <desc>Left-to-right CompositeHierarchy architecture of BlockyMesher 2.0 showing root orchestrators composing five isolated domain branches over shared Common and Contracts sinks and Burst/WebGL2 GPU targets.</desc>
+
+  <defs>
+    <pattern id="dot-grid" width="24" height="24" patternUnits="userSpaceOnUse">
+      <circle cx="12" cy="12" r="1" fill="#E2E8F0" />
+    </pattern>
+    <marker id="arrow" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="#475569" />
+    </marker>
+    <style>
+      .sans { font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif; }
+      .mono { font-family: 'JetBrains Mono', 'Cascadia Mono', 'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, monospace; }
+      .title { font-size: 28px; font-weight: 700; fill: #0F172A; }
+      .subtitle { font-size: 14px; font-weight: 400; fill: #475569; }
+      .lane { font-size: 12px; font-weight: 600; fill: #64748B; letter-spacing: 0.8px; }
+      .card-title { font-size: 16px; font-weight: 600; fill: #0F172A; }
+      .card-sub { font-size: 13px; font-weight: 400; fill: #475569; }
+      .branch-title { font-size: 15px; font-weight: 700; fill: #0F172A; }
+      .badge-neutral { font-size: 12px; font-weight: 600; fill: #475569; letter-spacing: 0.6px; }
+      .scope-note { font-size: 12px; font-weight: 500; fill: #475569; }
+      .pill-sky { font-size: 12px; font-weight: 600; fill: #1D4ED8; }
+      .pill-amber { font-size: 12px; font-weight: 600; fill: #B45309; }
+      .pill-emerald { font-size: 12px; font-weight: 600; fill: #047857; }
+    </style>
+  </defs>
+
+  <rect x="0" y="0" width="1280" height="720" rx="12" fill="#F8FAFC" stroke="#CBD5E1" stroke-width="1" />
+  <rect x="0" y="0" width="1280" height="720" rx="12" fill="url(#dot-grid)" />
+
+  <text x="640" y="64" text-anchor="middle" class="sans title">BlockyMesher 2.0 Architecture</text>
+  <text x="640" y="92" text-anchor="middle" class="sans subtitle">Strict downward CompositeHierarchy: root orchestrators, isolated branches, shared sinks, and Burst/GPU targets</text>
+
+  <text x="184" y="156" text-anchor="middle" class="mono lane">01 / ROOT ORCHESTRATORS</text>
+  <text x="1036" y="156" text-anchor="middle" class="mono lane">03 / SINKS &amp; OUTPUTS</text>
+
+  <rect x="384" y="168" width="384" height="496" rx="12" fill="#F1F5F9" fill-opacity="0.8" stroke="#94A3B8" stroke-width="1.25" stroke-dasharray="6 4" />
+  <rect x="444" y="156" width="264" height="24" rx="12" fill="#FFFFFF" stroke="#94A3B8" stroke-width="1.25" />
+  <text x="576" y="172" text-anchor="middle" class="mono badge-neutral">02 / ISOLATED DOMAIN BRANCHES</text>
+  <text x="576" y="646" text-anchor="middle" class="mono scope-note">Zero horizontal sibling or upward imports</text>
+
+  <line x1="312" y1="268" x2="348" y2="268" stroke="#475569" stroke-width="1.5" />
+  <line x1="312" y1="404" x2="348" y2="404" stroke="#475569" stroke-width="1.5" />
+  <line x1="312" y1="540" x2="348" y2="540" stroke="#475569" stroke-width="1.5" />
+  <path d="M 348 268 L 348 236 Q 348 228 356 228 L 404 228" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)" />
+  <line x1="348" y1="268" x2="348" y2="572" stroke="#475569" stroke-width="1.5" />
+  <line x1="348" y1="316" x2="404" y2="316" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)" />
+  <line x1="348" y1="404" x2="404" y2="404" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)" />
+  <line x1="348" y1="492" x2="404" y2="492" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)" />
+  <path d="M 348 572 Q 348 580 356 580 L 404 580" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)" />
+
+  <path d="M 744 228 L 800 228 Q 808 228 808 236" fill="none" stroke="#475569" stroke-width="1.5" />
+  <line x1="744" y1="316" x2="808" y2="316" stroke="#475569" stroke-width="1.5" />
+  <line x1="744" y1="404" x2="808" y2="404" stroke="#475569" stroke-width="1.5" />
+  <line x1="744" y1="492" x2="808" y2="492" stroke="#475569" stroke-width="1.5" />
+  <path d="M 744 580 L 800 580 Q 808 580 808 572" fill="none" stroke="#475569" stroke-width="1.5" />
+  <line x1="808" y1="236" x2="808" y2="572" stroke="#475569" stroke-width="1.5" />
+  <line x1="808" y1="252" x2="844" y2="252" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)" />
+  <line x1="808" y1="404" x2="844" y2="404" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)" />
+  <line x1="808" y1="556" x2="844" y2="556" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)" />
+
+  <rect x="56" y="216" width="256" height="104" rx="8" fill="#EFF6FF" stroke="#3B82F6" stroke-width="1.5" />
+  <text x="184" y="246" text-anchor="middle" class="sans card-title">Landscape</text>
+  <text x="184" y="268" text-anchor="middle" class="sans card-sub">World API, edits, raycast, stats</text>
+  <rect x="68" y="280" width="232" height="28" rx="6" fill="#DBEAFE" stroke="#3B82F6" stroke-width="1" />
+  <text x="184" y="298" text-anchor="middle" class="mono pill-sky">SetBlock | Raycast | Stats</text>
+
+  <rect x="56" y="352" width="256" height="104" rx="8" fill="#EFF6FF" stroke="#3B82F6" stroke-width="1.5" />
+  <text x="184" y="382" text-anchor="middle" class="sans card-title">LandscapeStreamer</text>
+  <text x="184" y="404" text-anchor="middle" class="sans card-sub">Focus column ring and streaming</text>
+  <rect x="68" y="416" width="232" height="28" rx="6" fill="#DBEAFE" stroke="#3B82F6" stroke-width="1" />
+  <text x="184" y="434" text-anchor="middle" class="mono pill-sky">BuildPolicy | EditJournal</text>
+
+  <rect x="56" y="488" width="256" height="104" rx="8" fill="#EFF6FF" stroke="#3B82F6" stroke-width="1.5" />
+  <text x="184" y="518" text-anchor="middle" class="sans card-title">SectionBuildScheduler</text>
+  <text x="184" y="540" text-anchor="middle" class="sans card-sub">Min-heap queue and frame budget</text>
+  <rect x="68" y="552" width="232" height="28" rx="6" fill="#DBEAFE" stroke="#3B82F6" stroke-width="1" />
+  <text x="184" y="570" text-anchor="middle" class="mono pill-sky">BuildUrgent | Cook Budget</text>
+
+  <rect x="408" y="192" width="336" height="72" rx="8" fill="#EEF2FF" stroke="#6366F1" stroke-width="1.5" />
+  <text x="576" y="222" text-anchor="middle" class="mono branch-title">Blocks/</text>
+  <text x="576" y="244" text-anchor="middle" class="sans card-sub">BlockRegistry, BlockLookupTable (byte layers)</text>
+
+  <rect x="408" y="280" width="336" height="72" rx="8" fill="#EEF2FF" stroke="#6366F1" stroke-width="1.5" />
+  <text x="576" y="310" text-anchor="middle" class="mono branch-title">Storage/</text>
+  <text x="576" y="332" text-anchor="middle" class="sans card-sub">BlockStorage (64 KB copy), EditJournal v2</text>
+
+  <rect x="408" y="368" width="336" height="72" rx="8" fill="#EEF2FF" stroke="#6366F1" stroke-width="1.5" />
+  <text x="576" y="398" text-anchor="middle" class="mono branch-title">Meshing/</text>
+  <text x="576" y="420" text-anchor="middle" class="sans card-sub">LightJob, Hybrid Greedy MeshJob, CollisionJobs</text>
+
+  <rect x="408" y="456" width="336" height="72" rx="8" fill="#EEF2FF" stroke="#6366F1" stroke-width="1.5" />
+  <text x="576" y="486" text-anchor="middle" class="mono branch-title">Rendering/</text>
+  <text x="576" y="508" text-anchor="middle" class="sans card-sub">BlockShader, CrackShader, BlockLighting</text>
+
+  <rect x="408" y="544" width="336" height="72" rx="8" fill="#EEF2FF" stroke="#6366F1" stroke-width="1.5" />
+  <text x="576" y="574" text-anchor="middle" class="mono branch-title">Generation/</text>
+  <text x="576" y="596" text-anchor="middle" class="sans card-sub">TerrainGenerator, NoiseTerrainStep</text>
+
+  <rect x="848" y="184" width="376" height="136" rx="8" fill="#FFFBEB" stroke="#F59E0B" stroke-width="1.5" />
+  <text x="1036" y="216" text-anchor="middle" class="sans card-title">Common/ Capability Sink</text>
+  <text x="1036" y="240" text-anchor="middle" class="sans card-sub">Zero branch or root dependencies</text>
+  <rect x="864" y="264" width="108" height="36" rx="6" fill="#FEF3C7" stroke="#F59E0B" stroke-width="1" />
+  <text x="918" y="286" text-anchor="middle" class="mono pill-amber">Coordinates/</text>
+  <rect x="982" y="264" width="108" height="36" rx="6" fill="#FEF3C7" stroke="#F59E0B" stroke-width="1" />
+  <text x="1036" y="286" text-anchor="middle" class="mono pill-amber">Compression/</text>
+  <rect x="1100" y="264" width="108" height="36" rx="6" fill="#FEF3C7" stroke="#F59E0B" stroke-width="1" />
+  <text x="1154" y="286" text-anchor="middle" class="mono pill-amber">Lifecycle/</text>
+
+  <rect x="848" y="344" width="376" height="120" rx="8" fill="#FFFBEB" stroke="#F59E0B" stroke-width="1.5" />
+  <text x="1036" y="374" text-anchor="middle" class="sans card-title">Contracts/ Behavior-Free DTOs</text>
+  <text x="1036" y="396" text-anchor="middle" class="sans card-sub">BlockDefinition, BlockDescriptor, BuildSettings</text>
+  <rect x="864" y="414" width="168" height="34" rx="6" fill="#FEF3C7" stroke="#F59E0B" stroke-width="1" />
+  <text x="948" y="435" text-anchor="middle" class="mono pill-amber">ISectionBuildPolicy</text>
+  <rect x="1040" y="414" width="168" height="34" rx="6" fill="#FEF3C7" stroke="#F59E0B" stroke-width="1" />
+  <text x="1124" y="435" text-anchor="middle" class="mono pill-amber">IMetricsContributor</text>
+
+  <rect x="848" y="488" width="376" height="136" rx="8" fill="#ECFDF5" stroke="#10B981" stroke-width="1.5" />
+  <text x="1036" y="520" text-anchor="middle" class="sans card-title">Burst Jobs + Dual-RP WebGL2 GPU</text>
+  <text x="1036" y="544" text-anchor="middle" class="sans card-sub">URP + Built-in RP (#pragma target 3.5)</text>
+  <rect x="864" y="568" width="108" height="36" rx="6" fill="#D1FAE5" stroke="#10B981" stroke-width="1" />
+  <text x="918" y="590" text-anchor="middle" class="mono pill-emerald">12 B vertex</text>
+  <rect x="982" y="568" width="108" height="36" rx="6" fill="#D1FAE5" stroke="#10B981" stroke-width="1" />
+  <text x="1036" y="590" text-anchor="middle" class="mono pill-emerald">0 B hot GC</text>
+  <rect x="1100" y="568" width="108" height="36" rx="6" fill="#D1FAE5" stroke="#10B981" stroke-width="1" />
+  <text x="1154" y="590" text-anchor="middle" class="mono pill-emerald">64 KB gather</text>
+</svg>
