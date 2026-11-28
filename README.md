@@ -2,7 +2,11 @@
 
 Data-oriented voxel meshing and streaming package for Unity 2022.3 LTS through Unity 6+, engineered on Jobs and Burst for standalone block objects and infinite worlds on WebGL and desktop.
 
-![BlockyMesher overview](Documentation/Assets/blockymesher-overview.svg)
+![Endless terrain with caves](Documentation/Assets/terrain.jpg)
+
+| Colored light | Ambient occlusion | Standalone raft |
+| --- | --- | --- |
+| ![Red and blue lamps lighting a room](Documentation/Assets/colored-light.jpg) | ![Soft shadows where blocks meet](Documentation/Assets/ambient-occlusion.jpg) | ![A raft floating on water](Documentation/Assets/raft.jpg) |
 
 Attach `Landscape` to any `GameObject` for moving or rotating block structures such as rafts and vehicles, or add `LandscapeStreamer` for endless procedural terrain. Generation, lighting, meshing, and colliders run in Burst jobs on worker threads or inside a main-thread time budget when threads are unavailable.
 
@@ -20,7 +24,9 @@ Version `2.0.0` removes the URP package lock via dual URP and Built-in RP shader
 8. CRC-32 framed binary edit persistence.
 9. Merged mesh and box colliders.
 
-Detailed about features - see [FEATURES.md](Documentation/FEATURES.md).
+![BlockyMesher overview](Documentation/Assets/blockymesher-overview.svg)
+
+Detailed about features - see [FEATURES.md](Documentation/FEATURES.md). Detailed about architecture - see [ARCHITECTURE.md](Documentation/ARCHITECTURE.md).
 
 ### Performance
 
