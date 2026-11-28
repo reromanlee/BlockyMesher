@@ -1,11 +1,13 @@
 using System;
 using System.Collections.Generic;
+using reromanlee.BlockyMesher.Blocks;
+using reromanlee.BlockyMesher.Contracts;
 using Unity.Collections;
 using UnityEngine;
 
 namespace reromanlee.BlockyMesher.Tests
 {
-    /// <summary>A small registry covering every kind of block, baked once per test.</summary>
+    /// <summary>Minimal reusable BlockRegistry fixture covering all render passes, lights, and collider flags.</summary>
     internal sealed class TestBlocks : IDisposable
     {
         public const ushort Air = 0;
@@ -18,54 +20,65 @@ namespace reromanlee.BlockyMesher.Tests
         public const ushort Dirt = 7;
 
         public readonly BlockRegistry Registry;
-        public BlockTable Table;
+        public BlockLookupTable Table;
 
-        readonly List<UnityEngine.Object> created = new();
+        private readonly List<UnityEngine.Object> _created = new List<UnityEngine.Object>();
 
         public TestBlocks()
         {
             Registry = Create<BlockRegistry>();
             Registry.blocks = new[]
             {
-                Block("Stone", Stone, RenderPass.Opaque, textures: new FaceTextures(10)),
-                Block("Glass", Glass, RenderPass.Cutout, lightPasses: true, hideSame: true, textures: new FaceTextures(20)),
-                Block("Leaves", Leaves, RenderPass.Cutout, textures: new FaceTextures(30)),
-                Block("RedLamp", RedLamp, RenderPass.Opaque, emission: 7, lightColor: Color.red),
-                Block("BlueLamp", BlueLamp, RenderPass.Opaque, emission: 5, lightColor: Color.blue),
-                Block("Water", Water, RenderPass.Transparent, lightPasses: true, hideSame: true, collidable: false),
-                Block("Dirt", Dirt, RenderPass.Opaque, textures: new FaceTextures(1, 2, 3)),
+                Block("Stone", Stone, RenderPass.Opaque, textures: new FaceTextureIndices(10)),
+                Block("Glass", Glass, RenderPass.Cutout, allowsLight: true, hidesSameNeighbor: true, textures: new FaceTextureIndices(20)),
+                Block("Leaves", Leaves, RenderPass.Cutout, textures: new FaceTextureIndices(30)),
+                Block("RedLamp", RedLamp, RenderPass.Opaque, emissionLevel: 7, lightColor: Color.red),
+                Block("BlueLamp", BlueLamp, RenderPass.Opaque, emissionLevel: 5, lightColor: Color.blue),
+                Block("Water", Water, RenderPass.Transparent, allowsLight: true, hidesSameNeighbor: true, isCollidable: false),
+                Block("Dirt", Dirt, RenderPass.Opaque, textures: new FaceTextureIndices(1, 2, 3)),
             };
             Table = Registry.Bake(Allocator.Persistent);
         }
 
-        public BlockData Block(string name, ushort id, RenderPass pass, bool lightPasses = false, int emission = 0,
-            Color? lightColor = null, bool hideSame = false, bool collidable = true, FaceTextures textures = default)
+        public BlockDefinition Block(
+            string name,
+            ushort id,
+            RenderPass renderPass,
+            bool allowsLight = false,
+            int emissionLevel = 0,
+            Color? lightColor = null,
+            bool hidesSameNeighbor = false,
+            bool isCollidable = true,
+            FaceTextureIndices textures = default)
         {
-            var block = Create<BlockData>();
+            BlockDefinition block = Create<BlockDefinition>();
             block.name = name;
             block.id = id;
-            block.renderPass = pass;
-            block.lightPasses = lightPasses;
-            block.emission = emission;
+            block.renderPass = renderPass;
+            block.allowsLight = allowsLight;
+            block.emissionLevel = emissionLevel;
             block.lightColor = lightColor ?? Color.white;
-            block.hideSameNeighborFaces = hideSame;
-            block.collidable = collidable;
+            block.hidesSameNeighborFaces = hidesSameNeighbor;
+            block.isCollidable = isCollidable;
             block.textures = textures;
             return block;
         }
 
         public T Create<T>() where T : ScriptableObject
         {
-            var instance = ScriptableObject.CreateInstance<T>();
-            created.Add(instance);
+            T instance = ScriptableObject.CreateInstance<T>();
+            _created.Add(instance);
             return instance;
         }
 
         public void Dispose()
         {
             Table.Dispose();
-            foreach (UnityEngine.Object instance in created)
-                UnityEngine.Object.DestroyImmediate(instance);
+            for (int index = 0; index < _created.Count; index++)
+            {
+                UnityEngine.Object.DestroyImmediate(_created[index]);
+            }
+            _created.Clear();
         }
     }
 }

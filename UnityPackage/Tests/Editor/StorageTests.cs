@@ -1,150 +1,251 @@
+using System.IO;
 using NUnit.Framework;
+using reromanlee.BlockyMesher.Common.Coordinates;
+using reromanlee.BlockyMesher.Contracts;
 using reromanlee.BlockyMesher.Storage;
+using Unity.Collections;
 using Unity.Mathematics;
+using UnityEngine;
 
 namespace reromanlee.BlockyMesher.Tests
 {
     public class StorageTests
     {
-        TestBlocks blocks;
-        BlockStorage storage;
+        private TestBlocks _blocks;
+        private BlockStorage _storage;
 
         [SetUp]
         public void SetUp()
         {
-            blocks = new TestBlocks();
-            storage = new BlockStorage(4, blocks.Table);
+            _blocks = new TestBlocks();
+            _storage = new BlockStorage(4, _blocks.Table.Blocks);
         }
 
         [TearDown]
         public void TearDown()
         {
-            storage.Dispose();
-            blocks.Dispose();
+            _storage.Dispose();
+            _blocks.Dispose();
         }
 
         [Test]
         public void SectionIndexRoundTrips()
         {
-            for (int i = 0; i < Section.Volume; i++)
-                Assert.AreEqual(i, Section.Index(Section.Local(i)));
+            for (int index = 0; index < SectionGrid.Volume; index++)
+            {
+                Assert.AreEqual(index, SectionGrid.Index(SectionGrid.LocalPosition(index)));
+            }
         }
 
         [Test]
         public void ColumnOfRoundsDownForNegativePositions()
         {
-            Assert.AreEqual(new int2(0, 0), Section.ColumnOf(new int3(15, 0, 0)));
-            Assert.AreEqual(new int2(1, 0), Section.ColumnOf(new int3(16, 0, 0)));
-            Assert.AreEqual(new int2(-1, -2), Section.ColumnOf(new int3(-1, 0, -17)));
+            Assert.AreEqual(new int2(0, 0), SectionGrid.ColumnOf(new int3(15, 0, 0)));
+            Assert.AreEqual(new int2(1, 0), SectionGrid.ColumnOf(new int3(16, 0, 0)));
+            Assert.AreEqual(new int2(-1, -2), SectionGrid.ColumnOf(new int3(-1, 0, -17)));
         }
 
         [Test]
         public void BlocksReadBackFromAnyColumn()
         {
-            int3[] positions = { new(-20, 5, 33), new(0, 0, 0), new(15, 63, 15) };
-            foreach (int3 position in positions)
-                Assert.IsTrue(storage.SetBlock(position, TestBlocks.Stone, createColumn: true).Changed);
-            foreach (int3 position in positions)
-                Assert.AreEqual(TestBlocks.Stone, storage.GetBlock(position));
-            Assert.AreEqual(TestBlocks.Air, storage.GetBlock(new int3(1, 0, 0)));
+            int3[] positions = { new int3(-20, 5, 33), new int3(0, 0, 0), new int3(15, 63, 15) };
+            for (int index = 0; index < positions.Length; index++)
+            {
+                Assert.IsTrue(_storage.SetBlock(positions[index], TestBlocks.Stone, shouldCreateColumn: true).IsChanged);
+            }
+            for (int index = 0; index < positions.Length; index++)
+            {
+                Assert.AreEqual(TestBlocks.Stone, _storage.GetBlock(positions[index]));
+            }
+            Assert.AreEqual(TestBlocks.Air, _storage.GetBlock(new int3(1, 0, 0)));
         }
 
         [Test]
         public void BlocksOutsideTheWorldHeightAreIgnored()
         {
-            Assert.IsFalse(storage.SetBlock(new int3(0, storage.Height, 0), TestBlocks.Stone, createColumn: true).Changed);
-            Assert.IsFalse(storage.SetBlock(new int3(0, -1, 0), TestBlocks.Stone, createColumn: true).Changed);
-            Assert.AreEqual(TestBlocks.Air, storage.GetBlock(new int3(0, storage.Height, 0)));
+            Assert.IsFalse(_storage.SetBlock(new int3(0, _storage.HeightBlocks, 0), TestBlocks.Stone, shouldCreateColumn: true).IsChanged);
+            Assert.IsFalse(_storage.SetBlock(new int3(0, -1, 0), TestBlocks.Stone, shouldCreateColumn: true).IsChanged);
+            Assert.AreEqual(TestBlocks.Air, _storage.GetBlock(new int3(0, _storage.HeightBlocks, 0)));
         }
 
         [Test]
         public void MissingColumnsAreOnlyCreatedWhenAsked()
         {
-            Assert.IsFalse(storage.SetBlock(new int3(100, 0, 0), TestBlocks.Stone, createColumn: false).Changed);
-            Assert.AreEqual(0, storage.ColumnCount);
-            Assert.IsTrue(storage.SetBlock(new int3(100, 0, 0), TestBlocks.Stone, createColumn: true).Changed);
-            Assert.AreEqual(1, storage.ColumnCount);
+            Assert.IsFalse(_storage.SetBlock(new int3(100, 0, 0), TestBlocks.Stone, shouldCreateColumn: false).IsChanged);
+            Assert.AreEqual(0, _storage.ColumnCount);
+            Assert.IsTrue(_storage.SetBlock(new int3(100, 0, 0), TestBlocks.Stone, shouldCreateColumn: true).IsChanged);
+            Assert.AreEqual(1, _storage.ColumnCount);
         }
 
         [Test]
         public void UniformSectionsOnlyAllocateOnceMixed()
         {
-            Column column = storage.AddColumn(int2.zero);
-            Assert.AreEqual(0, storage.MixedSectionCount);
+            BlockColumn column = _storage.AddColumn(int2.zero);
+            Assert.AreEqual(0, _storage.MixedSectionCount);
 
-            storage.SetBlock(new int3(3, 3, 3), TestBlocks.Stone, createColumn: false);
-            Assert.AreEqual(1, storage.MixedSectionCount);
+            _storage.SetBlock(new int3(3, 3, 3), TestBlocks.Stone, shouldCreateColumn: false);
+            Assert.AreEqual(1, _storage.MixedSectionCount);
 
-            storage.SetBlock(new int3(3, 3, 3), TestBlocks.Air, createColumn: false);
-            Assert.IsTrue(storage.TryCompact(column, 0));
-            Assert.AreEqual(0, storage.MixedSectionCount);
-            Assert.AreEqual(1, storage.PooledArrayCount);
+            _storage.SetBlock(new int3(3, 3, 3), TestBlocks.Air, shouldCreateColumn: false);
+            Assert.IsTrue(_storage.TryCompact(column, 0));
+            Assert.AreEqual(0, _storage.MixedSectionCount);
+            Assert.AreEqual(1, _storage.PooledArrayCount);
         }
 
         [Test]
         public void SkyStartFollowsTheHighestLightBlocker()
         {
-            Column column = storage.AddColumn(int2.zero);
-            int SkyStart() => column.SkyStart[0];
+            BlockColumn column = _storage.AddColumn(int2.zero);
+            int ReadSkyStart() => column.SkyStartY[0];
 
-            storage.SetBlock(new int3(0, 10, 0), TestBlocks.Stone, false);
-            Assert.AreEqual(11, SkyStart());
-            storage.SetBlock(new int3(0, 5, 0), TestBlocks.Stone, false);
-            Assert.AreEqual(11, SkyStart());
-            storage.SetBlock(new int3(0, 20, 0), TestBlocks.Glass, false);
-            Assert.AreEqual(11, SkyStart(), "glass lets light through");
-            storage.SetBlock(new int3(0, 30, 0), TestBlocks.Leaves, false);
-            Assert.AreEqual(31, SkyStart(), "leaves block light");
+            _storage.SetBlock(new int3(0, 10, 0), TestBlocks.Stone, false);
+            Assert.AreEqual(11, ReadSkyStart());
+            _storage.SetBlock(new int3(0, 5, 0), TestBlocks.Stone, false);
+            Assert.AreEqual(11, ReadSkyStart());
+            _storage.SetBlock(new int3(0, 20, 0), TestBlocks.Glass, false);
+            Assert.AreEqual(11, ReadSkyStart(), "glass lets light through");
+            _storage.SetBlock(new int3(0, 30, 0), TestBlocks.Leaves, false);
+            Assert.AreEqual(31, ReadSkyStart(), "leaves block light");
 
-            storage.SetBlock(new int3(0, 30, 0), TestBlocks.Air, false);
-            Assert.AreEqual(11, SkyStart());
-            storage.SetBlock(new int3(0, 10, 0), TestBlocks.Air, false);
-            Assert.AreEqual(6, SkyStart());
-            storage.SetBlock(new int3(0, 5, 0), TestBlocks.Air, false);
-            Assert.AreEqual(0, SkyStart());
+            _storage.SetBlock(new int3(0, 30, 0), TestBlocks.Air, false);
+            Assert.AreEqual(11, ReadSkyStart());
+            _storage.SetBlock(new int3(0, 10, 0), TestBlocks.Air, false);
+            Assert.AreEqual(6, ReadSkyStart());
+            _storage.SetBlock(new int3(0, 5, 0), TestBlocks.Air, false);
+            Assert.AreEqual(0, ReadSkyStart());
         }
 
         [Test]
         public void EditsReportHowTheSkyChanged()
         {
-            storage.AddColumn(int2.zero);
-            BlockEdit edit = storage.SetBlock(new int3(2, 40, 2), TestBlocks.Stone, false);
-            Assert.AreEqual(0, edit.OldSkyStart);
-            Assert.AreEqual(41, edit.NewSkyStart);
+            _storage.AddColumn(int2.zero);
+            BlockEditResult edit = _storage.SetBlock(new int3(2, 40, 2), TestBlocks.Stone, false);
+            Assert.AreEqual(0, edit.PreviousSkyStartY);
+            Assert.AreEqual(41, edit.CurrentSkyStartY);
         }
 
         [Test]
         public void FillingWholeSectionsKeepsThemUniform()
         {
-            storage.Fill(new int3(0, 0, 0), new int3(16, 32, 16), TestBlocks.Stone, createColumns: true);
-            Assert.AreEqual(0, storage.MixedSectionCount);
-            storage.TryGetColumn(int2.zero, out Column column);
+            _storage.Fill(new int3(0, 0, 0), new int3(16, 32, 16), TestBlocks.Stone, shouldCreateColumns: true);
+            Assert.AreEqual(0, _storage.MixedSectionCount);
+            _storage.TryGetColumn(int2.zero, out BlockColumn column);
             Assert.AreEqual(TestBlocks.Stone, column.Sections[0].UniformId);
             Assert.AreEqual(TestBlocks.Stone, column.Sections[1].UniformId);
-            Assert.AreEqual(32, column.SkyStart[0]);
+            Assert.AreEqual(32, column.SkyStartY[0]);
         }
 
         [Test]
         public void FillingPartOfASectionMixesIt()
         {
-            storage.Fill(new int3(-4, 2, -4), new int3(4, 6, 4), TestBlocks.Dirt, createColumns: true);
-            Assert.AreEqual(4, storage.ColumnCount);
-            Assert.AreEqual(4, storage.MixedSectionCount);
-            Assert.AreEqual(TestBlocks.Dirt, storage.GetBlock(new int3(-4, 2, -4)));
-            Assert.AreEqual(TestBlocks.Dirt, storage.GetBlock(new int3(3, 5, 3)));
-            Assert.AreEqual(TestBlocks.Air, storage.GetBlock(new int3(4, 5, 3)));
-            Assert.AreEqual(TestBlocks.Air, storage.GetBlock(new int3(3, 6, 3)));
+            _storage.Fill(new int3(-4, 2, -4), new int3(4, 6, 4), TestBlocks.Dirt, shouldCreateColumns: true);
+            Assert.AreEqual(4, _storage.ColumnCount);
+            Assert.AreEqual(4, _storage.MixedSectionCount);
+            Assert.AreEqual(TestBlocks.Dirt, _storage.GetBlock(new int3(-4, 2, -4)));
+            Assert.AreEqual(TestBlocks.Dirt, _storage.GetBlock(new int3(3, 5, 3)));
+            Assert.AreEqual(TestBlocks.Air, _storage.GetBlock(new int3(4, 5, 3)));
+            Assert.AreEqual(TestBlocks.Air, _storage.GetBlock(new int3(3, 6, 3)));
         }
 
         [Test]
-        public void RemovedColumnsReturnTheirArraysToThePool()
+        public void BoundedPoolsAndIdleTrimEnforceMemoryCeilings()
         {
-            storage.Fill(new int3(0, 0, 0), new int3(8, 40, 8), TestBlocks.Stone, createColumns: true);
-            Assert.AreEqual(3, storage.MixedSectionCount);
-            storage.RemoveColumn(int2.zero);
-            Assert.AreEqual(0, storage.MixedSectionCount);
-            Assert.AreEqual(3, storage.PooledArrayCount);
-            Assert.AreEqual(TestBlocks.Air, storage.GetBlock(new int3(1, 1, 1)));
+            using (var bounded = new BlockStorage(4, _blocks.Table.Blocks, maxPooledColumnCount: 2, maxPooledSectionArrayCount: 3))
+            {
+                for (int columnX = 0; columnX < 5; columnX++)
+                {
+                    bounded.SetBlock(new int3(columnX * 16 + 1, 2, 1), TestBlocks.Stone, shouldCreateColumn: true);
+                    bounded.SetBlock(new int3(columnX * 16 + 1, 20, 1), TestBlocks.Dirt, shouldCreateColumn: true);
+                }
+                for (int columnX = 0; columnX < 5; columnX++)
+                {
+                    bounded.RemoveColumn(new int2(columnX, 0));
+                }
+                Assert.LessOrEqual(bounded.PooledColumnCount, 2);
+                Assert.LessOrEqual(bounded.PooledArrayCount, 3);
+
+                bounded.TrimIdlePools(retainedColumnCount: 1, retainedArrayCount: 1);
+                Assert.AreEqual(1, bounded.PooledColumnCount);
+                Assert.AreEqual(1, bounded.PooledArrayCount);
+            }
+        }
+
+        [Test]
+        public void DirectCopyNeighborhoodCopiesExact32CubedWindow()
+        {
+            _storage.SetBlock(new int3(-8, 8, -8), TestBlocks.Water, shouldCreateColumn: true);
+            _storage.SetBlock(new int3(-1, 20, 3), TestBlocks.Stone, shouldCreateColumn: true);
+            _storage.SetBlock(new int3(16, 20, 3), TestBlocks.Glass, shouldCreateColumn: true);
+            _storage.SetBlock(new int3(3, 32, 3), TestBlocks.Dirt, shouldCreateColumn: true);
+            _storage.SetBlock(new int3(23, 39, 23), TestBlocks.RedLamp, shouldCreateColumn: true);
+
+            using (var blocks = new NativeArray<ushort>(NeighborhoodGrid.Volume, Allocator.Temp))
+            using (var skyStart = new NativeArray<byte>(NeighborhoodGrid.Area, Allocator.Temp))
+            {
+                _storage.CopyNeighborhood(int2.zero, 1, isSolidBelowWorld: false, blocks, skyStart);
+                Assert.AreEqual(TestBlocks.Water, blocks[NeighborhoodGrid.Index(0, 0, 0)]);
+                Assert.AreEqual(TestBlocks.Stone, blocks[NeighborhoodGrid.Index(7, 12, 11)]);
+                Assert.AreEqual(TestBlocks.Glass, blocks[NeighborhoodGrid.Index(24, 12, 11)]);
+                Assert.AreEqual(TestBlocks.Dirt, blocks[NeighborhoodGrid.Index(11, 24, 11)]);
+                Assert.AreEqual(TestBlocks.RedLamp, blocks[NeighborhoodGrid.Index(31, 31, 31)]);
+            }
+        }
+
+        [Test]
+        public void EditJournalRejectsCorruptPayloadsAndRollsBackAtomically()
+        {
+            var journal = new EditJournal();
+            _storage.SetBlock(new int3(2, 5, 2), TestBlocks.Stone, shouldCreateColumn: true);
+            journal.RecordBlock(new int3(2, 5, 2), TestBlocks.Stone);
+
+            byte[] valid = journal.Save(_storage);
+            Assert.Greater(valid.Length, EditJournal.HeaderLengthBytes);
+
+            // Flip a byte in payload to trigger CRC32 mismatch.
+            byte[] badCrc = (byte[])valid.Clone();
+            badCrc[badCrc.Length - 1] ^= 0xFF;
+            Assert.Throws<InvalidDataException>(() => journal.Load(badCrc));
+            Assert.AreEqual(1, journal.SectionCount, "existing journal entries must survive corrupt load");
+
+            // Corrupt magic header.
+            byte[] badMagic = (byte[])valid.Clone();
+            badMagic[0] = 0x00;
+            Assert.Throws<InvalidDataException>(() => journal.Load(badMagic));
+            Assert.AreEqual(1, journal.SectionCount);
+
+            // Truncated frame.
+            byte[] truncated = new byte[valid.Length - 2];
+            System.Array.Copy(valid, truncated, truncated.Length);
+            Assert.Throws<InvalidDataException>(() => journal.Load(truncated));
+            Assert.AreEqual(1, journal.SectionCount);
+
+            // Stream serialization matches byte[] serialization byte-for-byte.
+            using (var stream = new MemoryStream())
+            {
+                journal.SaveTo(_storage, stream);
+                CollectionAssert.AreEqual(valid, stream.ToArray());
+            }
+        }
+
+        [Test]
+        public void BlockPatternCopyToUnpacksZeroAlloc()
+        {
+            ushort[] source = new ushort[2 * 3 * 4];
+            for (int index = 0; index < source.Length; index++)
+            {
+                source[index] = (ushort)(index % 3 == 0 ? TestBlocks.Stone : TestBlocks.Dirt);
+            }
+            BlockPattern pattern = BlockPattern.Create(new Vector3Int(2, 3, 4), source);
+            try
+            {
+                ushort[] destination = new ushort[source.Length];
+                pattern.CopyTo(destination);
+                CollectionAssert.AreEqual(source, destination);
+            }
+            finally
+            {
+                Object.DestroyImmediate(pattern);
+            }
         }
     }
 }

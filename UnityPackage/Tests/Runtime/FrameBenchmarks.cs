@@ -1,6 +1,8 @@
 using System.Collections;
 using System.Text;
 using NUnit.Framework;
+using reromanlee.BlockyMesher.Blocks;
+using reromanlee.BlockyMesher.Contracts;
 using reromanlee.BlockyMesher.Generation;
 using Unity.Jobs.LowLevel.Unsafe;
 using UnityEngine;
@@ -8,120 +10,127 @@ using UnityEngine.TestTools;
 
 namespace reromanlee.BlockyMesher.Tests
 {
-    /// <summary>
-    /// Opt-in: streams terrain in Play Mode, the way a game does, and reports what it costs per frame
-    /// on the main thread. Runs once with the Job System's worker threads, and once without any,
-    /// which is what a web build without multithreading gets.
-    /// </summary>
+    /// <summary>Opt-in Play Mode frame-budget benchmark comparing multi-worker vs single-threaded WebGL streaming.</summary>
     [Explicit, Category("Benchmark")]
     public class FrameBenchmarks
     {
-        const float Budget = 4;
+        private const float BudgetMilliseconds = 4f;
 
         [UnityTest]
         public IEnumerator StreamingFrameCost()
         {
-            // The editor compiles each job with Burst the first time it runs; players come compiled.
-            yield return Stream(new Result(), 1);
+            yield return Stream(new BenchmarkResult(), 1);
 
-            var report = new StringBuilder($"Streaming in Play Mode: view radius 6, 256 blocks tall, {Budget} ms budget, flying at 20 blocks/s\n");
-            int workers = JobsUtility.JobWorkerCount;
+            var report = new StringBuilder($"Streaming in Play Mode: view radius 6, 256 blocks tall, {BudgetMilliseconds} ms budget, flying at 20 blocks/s\n");
+            int workerCount = JobsUtility.JobWorkerCount;
             try
             {
-                foreach (int threads in new[] { workers, 0 })
+                int[] configurations = { workerCount, 0 };
+                for (int index = 0; index < configurations.Length; index++)
                 {
+                    int threads = configurations[index];
                     JobsUtility.JobWorkerCount = threads;
-                    var result = new Result();
+                    var result = new BenchmarkResult();
                     yield return Stream(result, 6);
-                    report.AppendLine($"- {(threads == 0 ? "No worker threads (like the web without multithreading)" : $"{threads} worker threads")}:");
-                    report.AppendLine($"  first view in {result.LoadFrames} frames ({result.LoadSeconds:0.00} s), worst frame {result.LoadPeakMs:0.00} ms");
-                    report.AppendLine($"  flying: {result.FlightAverageMs:0.00} ms per frame on average, worst frame {result.FlightPeakMs:0.00} ms");
+                    report.AppendLine($"- {(threads == 0 ? "No worker threads (WebGL single-threaded)" : $"{threads} worker threads")}:");
+                    report.AppendLine($"  first view in {result.LoadFrames} frames ({result.LoadSeconds:0.00} s), peak {result.LoadPeakMilliseconds:0.00} ms");
+                    report.AppendLine($"  flying: {result.FlightAverageMilliseconds:0.00} ms/frame average, peak {result.FlightPeakMilliseconds:0.00} ms");
                 }
             }
             finally
             {
-                JobsUtility.JobWorkerCount = workers;
+                JobsUtility.JobWorkerCount = workerCount;
             }
             Debug.Log(report.ToString());
         }
 
-        sealed class Result
+        private sealed class BenchmarkResult
         {
             public int LoadFrames;
             public float LoadSeconds;
-            public float LoadPeakMs;
-            public float FlightAverageMs;
-            public float FlightPeakMs;
+            public float LoadPeakMilliseconds;
+            public float FlightAverageMilliseconds;
+            public float FlightPeakMilliseconds;
         }
 
-        static IEnumerator Stream(Result result, int viewRadius)
+        private static IEnumerator Stream(BenchmarkResult result, int viewRadius)
         {
-            var dirt = Block("Dirt", 1);
-            var stone = Block("Stone", 2);
-            var registry = ScriptableObject.CreateInstance<BlockRegistry>();
+            BlockDefinition dirt = CreateBlock("Dirt", 1);
+            BlockDefinition stone = CreateBlock("Stone", 2);
+            BlockRegistry registry = ScriptableObject.CreateInstance<BlockRegistry>();
             registry.blocks = new[] { dirt, stone };
-            var terrain = ScriptableObject.CreateInstance<NoiseTerrainStep>();
-            terrain.surface = terrain.subsurface = dirt;
-            terrain.stone = stone;
-            terrain.baseHeight = 64;
-            terrain.amplitude = 24;
-            var generator = ScriptableObject.CreateInstance<TerrainGenerator>();
+
+            NoiseTerrainStep terrain = ScriptableObject.CreateInstance<NoiseTerrainStep>();
+            terrain.surfaceBlock = dirt;
+            terrain.subsurfaceBlock = dirt;
+            terrain.stoneBlock = stone;
+            terrain.baseHeightBlocks = 64;
+            terrain.amplitudeBlocks = 24f;
+
+            TerrainGenerator generator = ScriptableObject.CreateInstance<TerrainGenerator>();
             generator.steps = new GenerationStep[] { terrain };
 
             var player = new GameObject("Player");
-            player.transform.position = new Vector3(8, 110, 8);
+            player.transform.position = new Vector3(8f, 110f, 8f);
             var world = new GameObject("World");
             world.SetActive(false);
-            var landscape = world.AddComponent<Landscape>();
+
+            Landscape landscape = world.AddComponent<Landscape>();
             landscape.Registry = registry;
-            landscape.SolidBelowWorld = true;
-            landscape.FrameBudgetMs = Budget;
-            var streamer = world.AddComponent<LandscapeStreamer>();
+            landscape.IsSolidBelowWorld = true;
+            landscape.FrameBudgetMilliseconds = BudgetMilliseconds;
+
+            LandscapeStreamer streamer = world.AddComponent<LandscapeStreamer>();
             streamer.Generator = generator;
-            streamer.ViewRadius = viewRadius;
+            streamer.ViewRadiusColumns = viewRadius;
             streamer.FocusPoints.Add(player.transform);
             world.SetActive(true);
 
-            float start = Time.realtimeSinceStartup;
-            while (!AllLoaded(landscape, viewRadius) && result.LoadFrames < 5000)
+            float startSeconds = Time.realtimeSinceStartup;
+            while (!IsAllLoaded(landscape, viewRadius) && result.LoadFrames < 5000)
             {
                 yield return null;
                 result.LoadFrames++;
-                result.LoadPeakMs = Mathf.Max(result.LoadPeakMs, landscape.Timer.LastFrameMs);
+                result.LoadPeakMilliseconds = Mathf.Max(result.LoadPeakMilliseconds, landscape.Clock.LastFrameMilliseconds);
             }
-            result.LoadSeconds = Time.realtimeSinceStartup - start;
+            result.LoadSeconds = Time.realtimeSinceStartup - startSeconds;
 
-            // Fly for a few seconds while terrain streams in ahead.
-            float sum = 0;
+            float sumMilliseconds = 0f;
             int frames = 0;
-            float flightStart = Time.realtimeSinceStartup;
-            while (Time.realtimeSinceStartup - flightStart < 4)
+            float flightStartSeconds = Time.realtimeSinceStartup;
+            while (Time.realtimeSinceStartup - flightStartSeconds < 4f)
             {
-                player.transform.position += new Vector3(20 * Time.unscaledDeltaTime, 0, 0);
+                player.transform.position += new Vector3(20f * Time.unscaledDeltaTime, 0f, 0f);
                 yield return null;
-                float frameMs = landscape.Timer.LastFrameMs;
-                result.FlightPeakMs = Mathf.Max(result.FlightPeakMs, frameMs);
-                sum += frameMs;
+                float frameMilliseconds = landscape.Clock.LastFrameMilliseconds;
+                result.FlightPeakMilliseconds = Mathf.Max(result.FlightPeakMilliseconds, frameMilliseconds);
+                sumMilliseconds += frameMilliseconds;
                 frames++;
             }
-            result.FlightAverageMs = frames > 0 ? sum / frames : 0;
+            result.FlightAverageMilliseconds = frames > 0 ? sumMilliseconds / frames : 0f;
 
             Object.Destroy(world);
             Object.Destroy(player);
-            foreach (Object item in new Object[] { dirt, stone, registry, terrain, generator })
-                Object.Destroy(item);
+            Object[] assets = { dirt, stone, registry, terrain, generator };
+            for (int index = 0; index < assets.Length; index++)
+            {
+                Object.Destroy(assets[index]);
+            }
             yield return null;
         }
 
-        static bool AllLoaded(Landscape landscape, int viewRadius)
+        private static bool IsAllLoaded(Landscape landscape, int viewRadius)
         {
-            LandscapeStats stats = landscape.GetStats();
-            return stats.Columns >= 3.14f * viewRadius * viewRadius && stats.QueuedSections == 0 && stats.BuildingSections == 0 && stats.GeneratingColumns == 0;
+            LandscapeMetrics metrics = landscape.GetMetrics();
+            return metrics.ColumnCount >= 3.14f * viewRadius * viewRadius
+                && metrics.QueuedSectionCount == 0
+                && metrics.BuildingSectionCount == 0
+                && metrics.GeneratingColumnCount == 0;
         }
 
-        static BlockData Block(string name, int id)
+        private static BlockDefinition CreateBlock(string name, int id)
         {
-            var block = ScriptableObject.CreateInstance<BlockData>();
+            BlockDefinition block = ScriptableObject.CreateInstance<BlockDefinition>();
             block.name = name;
             block.id = id;
             return block;

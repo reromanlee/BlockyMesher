@@ -3,7 +3,6 @@
     "rootNamespace": "reromanlee.BlockyMesher.Tests",
     "references": [
         "reromanlee.BlockyMesher",
-        "reromanlee.BlockyMesher.Generation",
         "Unity.Mathematics",
         "UnityEngine.TestRunner",
         "UnityEditor.TestRunner"

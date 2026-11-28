@@ -1,10 +1,9 @@
 {
-    "name": "reromanlee.BlockyMesher.Tests",
+    "name": "reromanlee.BlockyMesher.Tests.Editor",
     "rootNamespace": "reromanlee.BlockyMesher.Tests",
     "references": [
         "reromanlee.BlockyMesher",
         "reromanlee.BlockyMesher.Editor",
-        "reromanlee.BlockyMesher.Generation",
         "Unity.Burst",
         "Unity.Collections",
         "Unity.Mathematics",
