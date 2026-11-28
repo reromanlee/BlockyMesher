@@ -10,7 +10,7 @@ MonoBehaviour:
   m_Enabled: 1
   m_EditorHideFlags: 0
   m_Script: {fileID: 11500000, guid: 51409710af097234aa39cc624d7d4ba1, type: 3}
-  m_Name: Blue Lamp
+  m_Name: BlueLamp
   m_EditorClassIdentifier: reromanlee.BlockyMesher::reromanlee.BlockyMesher.BlockData
   id: 10
   textures:

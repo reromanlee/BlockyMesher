@@ -1,86 +1,120 @@
+using reromanlee.BlockyMesher.Contracts;
+using reromanlee.BlockyMesher.Storage;
 using UnityEngine;
-using UnityEngine.InputSystem;
 
 namespace reromanlee.BlockyMesher.Samples
 {
     /// <summary>
     /// Edits the raft and launches copies of it. Left-click removes a block, right-click adds one
-    /// against the face under the mouse. S saves the raft as it is now into a pattern, and Space drops
-    /// a new raft made from that pattern into the water. Each raft is its own landscape.
+    /// against the face under the mouse. Press S to export the raft into a BlockPattern and Space
+    /// to launch a new raft built from that pattern.
     /// </summary>
     public sealed class RaftWorkshop : MonoBehaviour
     {
-        [SerializeField] Landscape raft;
-        [SerializeField] Water water;
-        [SerializeField] BlockData placedBlock;
-        [SerializeField] Camera sceneCamera;
+        [SerializeField] private Landscape raft;
+        [SerializeField] private Water water;
+        [SerializeField] private BlockDefinition placedBlock;
+        [SerializeField] private Camera sceneCamera;
 
-        BlockPattern design;
-        int launched;
-        string message = "";
-        float messageUntil;
+        private BlockPattern _design;
+        private int _launchedCount;
+        private string _statusMessage = "";
+        private float _statusMessageEndSeconds;
 
-        void Start() => design = raft.Pattern;
-
-        void Update()
+        private void Start()
         {
-            Mouse mouse = Mouse.current;
-            Keyboard keyboard = Keyboard.current;
-            if (mouse == null || keyboard == null || raft == null)
-                return;
-
-            bool orbiting = keyboard.altKey.isPressed;
-            Ray ray = sceneCamera.ScreenPointToRay(mouse.position.ReadValue());
-            if (!orbiting && mouse.leftButton.wasPressedThisFrame && raft.Raycast(ray, 100, out BlockHit hit))
-                raft.SetBlock(hit.Block, 0);
-            if (!orbiting && mouse.rightButton.wasPressedThisFrame && raft.Raycast(ray, 100, out hit))
-                raft.SetBlock(hit.Adjacent, placedBlock);
-
-            if (keyboard.sKey.wasPressedThisFrame && raft.TryGetBlockBounds(out BoundsInt bounds))
+            if (raft != null)
             {
-                design = raft.Export(bounds);
-                Say($"Saved the raft: {bounds.size.x} × {bounds.size.y} × {bounds.size.z} blocks, {design.CompressedBytes} bytes");
+                _design = raft.Pattern;
             }
-            if (keyboard.spaceKey.wasPressedThisFrame)
+        }
+
+        private void Update()
+        {
+            if (raft == null || sceneCamera == null)
+            {
+                return;
+            }
+
+            Vector3 mousePosition = Vector3.zero;
+            bool isOrbiting = false;
+            bool isRemovePressed = false;
+            bool isAddPressed = false;
+            bool isSavePressed = false;
+            bool isLaunchPressed = false;
+
+#if ENABLE_LEGACY_INPUT_MANAGER
+            mousePosition = Input.mousePosition;
+            isOrbiting = Input.GetKey(KeyCode.LeftAlt) || Input.GetKey(KeyCode.RightAlt);
+            isRemovePressed = Input.GetMouseButtonDown(0);
+            isAddPressed = Input.GetMouseButtonDown(1);
+            isSavePressed = Input.GetKeyDown(KeyCode.S);
+            isLaunchPressed = Input.GetKeyDown(KeyCode.Space);
+#endif
+
+            if (!isOrbiting && (isRemovePressed || isAddPressed))
+            {
+                Ray ray = sceneCamera.ScreenPointToRay(mousePosition);
+                if (isRemovePressed && raft.Raycast(ray, 100f, out BlockHit removeHit))
+                {
+                    raft.SetBlock(removeHit.BlockPosition, 0);
+                }
+                if (isAddPressed && raft.Raycast(ray, 100f, out BlockHit addHit))
+                {
+                    raft.SetBlock(addHit.AdjacentPosition, placedBlock);
+                }
+            }
+
+            if (isSavePressed && raft.TryGetBlockBounds(out BoundsInt bounds))
+            {
+                _design = raft.Export(bounds);
+                ShowMessage($"Saved the raft: {bounds.size.x} x {bounds.size.y} x {bounds.size.z} blocks, {_design.CompressedBytes} bytes");
+            }
+            if (isLaunchPressed)
+            {
                 Launch();
+            }
         }
 
         /// <summary>
-        /// A new landscape from the saved pattern. It is built from scratch rather than cloned, since
-        /// cloning a landscape would also copy the objects its sections are drawn with.
+        /// Spawns a new landscape from the saved pattern. Built fresh rather than cloned so section
+        /// child GameObjects are owned independently by the new landscape.
         /// </summary>
-        void Launch()
+        private void Launch()
         {
-            var copy = new GameObject($"Raft {++launched}");
+            GameObject copy = new GameObject($"Raft {++_launchedCount}");
             copy.SetActive(false);
-            float angle = launched * 137.5f * Mathf.Deg2Rad;
+            float angleRadians = _launchedCount * 137.5f * Mathf.Deg2Rad;
             copy.transform.SetPositionAndRotation(
-                raft.transform.position + new Vector3(Mathf.Cos(angle), 0, Mathf.Sin(angle)) * (16 + launched * 3) + Vector3.up * 5,
-                Quaternion.Euler(0, launched * 40, 0));
+                raft.transform.position + new Vector3(Mathf.Cos(angleRadians), 0f, Mathf.Sin(angleRadians)) * (16f + _launchedCount * 3f) + Vector3.up * 5f,
+                Quaternion.Euler(0f, _launchedCount * 40f, 0f));
 
-            var landscape = copy.AddComponent<Landscape>();
+            Landscape landscape = copy.AddComponent<Landscape>();
             landscape.Registry = raft.Registry;
             landscape.SectionsPerColumn = raft.SectionsPerColumn;
-            landscape.Colliders = ColliderMode.Boxes;
-            landscape.Pattern = design;
+            landscape.ColliderMode = ColliderMode.Boxes;
+            landscape.Pattern = _design;
             copy.AddComponent<Rigidbody>();
             copy.AddComponent<Buoyancy>().Water = water;
             copy.SetActive(true);
-            Say($"Launched raft {launched}");
+            ShowMessage($"Launched raft {_launchedCount}");
         }
 
-        void Say(string text)
+        private void ShowMessage(string text)
         {
-            message = text;
-            messageUntil = Time.time + 3;
+            _statusMessage = text;
+            _statusMessageEndSeconds = Time.time + 3f;
         }
 
-        void OnGUI()
+        private void OnGUI()
         {
-            GUI.Box(new Rect(10, Screen.height - 34, Screen.width - 20, 24),
+            GUI.Box(
+                new Rect(10f, Screen.height - 34f, Screen.width - 20f, 24f),
                 "Left: remove block    Right: add block    Alt + drag or middle mouse: orbit    S: save design    Space: launch a copy");
-            if (Time.time < messageUntil)
-                GUI.Box(new Rect(Screen.width / 2 - 200, Screen.height - 64, 400, 24), message);
+            if (Time.time < _statusMessageEndSeconds)
+            {
+                GUI.Box(new Rect(Screen.width * 0.5f - 200f, Screen.height - 64f, 400f, 24f), _statusMessage);
+            }
         }
     }
 }

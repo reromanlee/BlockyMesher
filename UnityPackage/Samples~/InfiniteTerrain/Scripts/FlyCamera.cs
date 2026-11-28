@@ -1,57 +1,92 @@
 using UnityEngine;
-using UnityEngine.InputSystem;
-using UnityEngine.InputSystem.Controls;
 
 namespace reromanlee.BlockyMesher.Samples
 {
     /// <summary>
-    /// Click the game view to look around with the mouse, Esc to get the cursor back.
-    /// WASD to move, Space and Ctrl to rise and sink, Shift to go fast.
+    /// Click the game view to look around with the mouse, press Esc to release the cursor.
+    /// Move with WASD, rise and sink with Space and Left Control, hold Left Shift to move faster.
     /// </summary>
     public sealed class FlyCamera : MonoBehaviour
     {
-        [SerializeField] float speed = 10;
-        [SerializeField] float fastSpeed = 40;
-        [SerializeField] float lookSensitivity = 0.12f;
+#if ENABLE_LEGACY_INPUT_MANAGER
+        private const float LegacyMouseLookScale = 16f;
+#endif
 
-        float yaw;
-        float pitch;
+        [SerializeField] private float speed = 10f;
+        [SerializeField] private float fastSpeed = 40f;
+        [SerializeField] private float lookSensitivity = 0.12f;
 
-        void Start()
+        private float _yawDegrees;
+        private float _pitchDegrees;
+
+        private void Start()
         {
             Vector3 angles = transform.eulerAngles;
-            yaw = angles.y;
-            pitch = angles.x > 180 ? angles.x - 360 : angles.x;
+            _yawDegrees = angles.y;
+            _pitchDegrees = angles.x > 180f ? angles.x - 360f : angles.x;
         }
 
-        void Update()
+        private void Update()
         {
-            Keyboard keyboard = Keyboard.current;
-            Mouse mouse = Mouse.current;
-            if (keyboard == null || mouse == null)
-                return;
+            bool isCapturePressed = false;
+            bool isReleasePressed = false;
+            Vector2 lookDelta = Vector2.zero;
+            float horizontalInput = 0f;
+            float forwardInput = 0f;
+            float verticalInput = 0f;
+            bool isFastHeld = false;
 
-            if (mouse.leftButton.wasPressedThisFrame && Cursor.lockState != CursorLockMode.Locked)
+#if ENABLE_LEGACY_INPUT_MANAGER
+            isCapturePressed = Input.GetMouseButtonDown(0);
+            isReleasePressed = Input.GetKeyDown(KeyCode.Escape);
+            if (Cursor.lockState == CursorLockMode.Locked)
+            {
+                lookDelta = new Vector2(Input.GetAxisRaw("Mouse X"), Input.GetAxisRaw("Mouse Y")) * (lookSensitivity * LegacyMouseLookScale);
+            }
+            horizontalInput = ReadKeyAxis(KeyCode.D, KeyCode.A);
+            forwardInput = ReadKeyAxis(KeyCode.W, KeyCode.S);
+            verticalInput = ReadKeyAxis(KeyCode.Space, KeyCode.LeftControl);
+            isFastHeld = Input.GetKey(KeyCode.LeftShift);
+#endif
+
+            if (isCapturePressed && Cursor.lockState != CursorLockMode.Locked)
+            {
                 Cursor.lockState = CursorLockMode.Locked;
-            if (keyboard.escapeKey.wasPressedThisFrame)
+            }
+            if (isReleasePressed)
+            {
                 Cursor.lockState = CursorLockMode.None;
+            }
 
             if (Cursor.lockState == CursorLockMode.Locked)
             {
-                Vector2 delta = mouse.delta.ReadValue() * lookSensitivity;
-                yaw += delta.x;
-                pitch = Mathf.Clamp(pitch - delta.y, -89, 89);
-                transform.rotation = Quaternion.Euler(pitch, yaw, 0);
+                _yawDegrees += lookDelta.x;
+                _pitchDegrees = Mathf.Clamp(_pitchDegrees - lookDelta.y, -89f, 89f);
+                transform.rotation = Quaternion.Euler(_pitchDegrees, _yawDegrees, 0f);
             }
 
-            // Forward and sideways follow where the camera looks; up and down stay vertical.
-            var flat = Quaternion.Euler(0, yaw, 0);
-            Vector3 move = flat * new Vector3(Axis(keyboard.dKey, keyboard.aKey), 0, Axis(keyboard.wKey, keyboard.sKey))
-                + Vector3.up * Axis(keyboard.spaceKey, keyboard.leftCtrlKey);
-            float currentSpeed = keyboard.leftShiftKey.isPressed ? fastSpeed : speed;
-            transform.position += move * (currentSpeed * Time.deltaTime);
+            // Forward and sideways follow yaw; rise and sink stay vertical.
+            Quaternion horizontalRotation = Quaternion.Euler(0f, _yawDegrees, 0f);
+            Vector3 moveDirection = horizontalRotation * new Vector3(horizontalInput, 0f, forwardInput)
+                + Vector3.up * verticalInput;
+            float currentSpeed = isFastHeld ? fastSpeed : speed;
+            transform.position += moveDirection * (currentSpeed * Time.deltaTime);
         }
 
-        static float Axis(ButtonControl positive, ButtonControl negative) => (positive.isPressed ? 1 : 0) - (negative.isPressed ? 1 : 0);
+#if ENABLE_LEGACY_INPUT_MANAGER
+        private static float ReadKeyAxis(KeyCode positiveKey, KeyCode negativeKey)
+        {
+            float value = 0f;
+            if (Input.GetKey(positiveKey))
+            {
+                value += 1f;
+            }
+            if (Input.GetKey(negativeKey))
+            {
+                value -= 1f;
+            }
+            return value;
+        }
+#endif
     }
 }

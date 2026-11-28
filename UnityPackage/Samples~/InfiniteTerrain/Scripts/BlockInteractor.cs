@@ -1,78 +1,121 @@
 using System;
+using reromanlee.BlockyMesher.Contracts;
 using UnityEngine;
-using UnityEngine.InputSystem;
+using UnityEngine.Serialization;
 
 namespace reromanlee.BlockyMesher.Samples
 {
     /// <summary>
     /// Breaks and places blocks where the camera looks. Hold the left mouse button to break,
-    /// right-click to place, 1 to 9 or the mouse wheel to pick the block. F5 saves your edits,
-    /// F9 loads them back (PlayerPrefs, which is browser storage on the web).
+    /// right-click to place, press 1 to 9 or scroll the mouse wheel to pick the block.
+    /// F5 saves edits and F9 loads them back via PlayerPrefs.
     /// </summary>
     public sealed class BlockInteractor : MonoBehaviour
     {
-        const string SaveKey = "BlockyMesher.Samples.InfiniteTerrain.Edits";
+        private const string SaveKey = "BlockyMesher.Samples.InfiniteTerrain.Edits";
 
-        [SerializeField] Landscape landscape;
-        [SerializeField] LandscapeStreamer streamer;
-        [SerializeField] BlockData[] placeable = Array.Empty<BlockData>();
-        [SerializeField] float reach = 8;
-        [SerializeField] float secondsToBreak = 0.5f;
+        [SerializeField] private Landscape landscape;
+        [SerializeField] private LandscapeStreamer streamer;
 
-        int selected;
-        Vector3Int breaking;
-        float progress;
-        string message = "";
-        float messageUntil;
+        [FormerlySerializedAs("placeable")]
+        [SerializeField] private BlockDefinition[] placeableBlocks = Array.Empty<BlockDefinition>();
 
-        void Update()
+        [FormerlySerializedAs("reach")]
+        [SerializeField, Min(0.5f)] private float reachMeters = 8f;
+
+        [FormerlySerializedAs("secondsToBreak")]
+        [SerializeField, Min(0.05f)] private float breakDurationSeconds = 0.5f;
+
+        private int _selectedIndex;
+        private Vector3Int _breakingBlockPosition = new Vector3Int(int.MinValue, 0, 0);
+        private float _breakProgress;
+        private string _statusMessage = "";
+        private float _statusMessageEndSeconds;
+
+        private void OnDisable()
         {
-            Keyboard keyboard = Keyboard.current;
-            Mouse mouse = Mouse.current;
-            if (keyboard == null || mouse == null || landscape == null || placeable.Length == 0)
+            StopBreaking();
+        }
+
+        private void Update()
+        {
+            if (landscape == null || placeableBlocks == null || placeableBlocks.Length == 0)
+            {
                 return;
+            }
+            if (_selectedIndex < 0 || _selectedIndex >= placeableBlocks.Length)
+            {
+                _selectedIndex = 0;
+            }
 
-            for (int i = 0; i < Mathf.Min(placeable.Length, 9); i++)
-                if (keyboard[Key.Digit1 + i].wasPressedThisFrame) selected = i;
-            float scroll = mouse.scroll.ReadValue().y;
-            if (scroll != 0)
-                selected = (selected + (scroll > 0 ? -1 : 1) + placeable.Length) % placeable.Length;
+            int requestedSelection = -1;
+            float scrollDelta = 0f;
+            bool isSavePressed = false;
+            bool isLoadPressed = false;
+            bool isBreakHeld = false;
+            bool isPlacePressed = false;
 
-            if (keyboard.f5Key.wasPressedThisFrame && streamer != null)
+#if ENABLE_LEGACY_INPUT_MANAGER
+            int shortcutCount = Mathf.Min(placeableBlocks.Length, 9);
+            for (int index = 0; index < shortcutCount; index++)
+            {
+                if (Input.GetKeyDown(KeyCode.Alpha1 + index))
+                {
+                    requestedSelection = index;
+                }
+            }
+            scrollDelta = Input.mouseScrollDelta.y;
+            isSavePressed = Input.GetKeyDown(KeyCode.F5);
+            isLoadPressed = Input.GetKeyDown(KeyCode.F9);
+            isBreakHeld = Input.GetMouseButton(0);
+            isPlacePressed = Input.GetMouseButtonDown(1);
+#endif
+
+            if (requestedSelection >= 0)
+            {
+                _selectedIndex = requestedSelection;
+            }
+            if (scrollDelta != 0f)
+            {
+                int direction = scrollDelta > 0f ? -1 : 1;
+                _selectedIndex = (_selectedIndex + direction + placeableBlocks.Length) % placeableBlocks.Length;
+            }
+
+            if (isSavePressed && streamer != null)
             {
                 PlayerPrefs.SetString(SaveKey, Convert.ToBase64String(streamer.SaveEdits()));
                 PlayerPrefs.Save();
-                Say($"Saved {streamer.EditedSectionCount} edited sections");
+                ShowMessage($"Saved {streamer.EditedSectionCount} edited sections");
             }
-            if (keyboard.f9Key.wasPressedThisFrame && streamer != null && PlayerPrefs.HasKey(SaveKey))
+            if (isLoadPressed && streamer != null && PlayerPrefs.HasKey(SaveKey))
             {
                 streamer.LoadEdits(Convert.FromBase64String(PlayerPrefs.GetString(SaveKey)));
-                Say("Loaded your edits");
+                ShowMessage("Loaded your edits");
             }
 
-            // Only while the mouse looks around: the first click just captures the cursor.
-            if (Cursor.lockState != CursorLockMode.Locked || !landscape.Raycast(new Ray(transform.position, transform.forward), reach, out BlockHit hit))
+            // Only edit blocks while the mouse looks around; the first click captures the cursor.
+            if (Cursor.lockState != CursorLockMode.Locked || !landscape.Raycast(new Ray(transform.position, transform.forward), reachMeters, out BlockHit hit))
             {
                 StopBreaking();
                 return;
             }
 
-            if (mouse.leftButton.isPressed)
+            if (isBreakHeld)
             {
-                if (hit.Block != breaking)
+                if (hit.BlockPosition != _breakingBlockPosition)
                 {
-                    breaking = hit.Block;
-                    progress = 0;
+                    _breakingBlockPosition = hit.BlockPosition;
+                    _breakProgress = 0f;
                 }
-                progress += Time.deltaTime / secondsToBreak;
-                if (progress >= 1)
+                _breakProgress += Time.deltaTime / Mathf.Max(0.05f, breakDurationSeconds);
+                if (_breakProgress >= 1f)
                 {
-                    landscape.SetBlock(hit.Block, 0);
+                    landscape.SetBlock(hit.BlockPosition, 0);
                     StopBreaking();
                 }
                 else
                 {
-                    landscape.ShowCrack(hit.Block, progress);
+                    landscape.ShowCrack(hit.BlockPosition, _breakProgress);
                 }
             }
             else
@@ -80,34 +123,48 @@ namespace reromanlee.BlockyMesher.Samples
                 StopBreaking();
             }
 
-            if (mouse.rightButton.wasPressedThisFrame)
-                landscape.SetBlock(hit.Adjacent, placeable[selected]);
+            if (isPlacePressed)
+            {
+                landscape.SetBlock(hit.AdjacentPosition, placeableBlocks[_selectedIndex]);
+            }
         }
 
-        void StopBreaking()
+        private void StopBreaking()
         {
-            progress = 0;
-            breaking = new Vector3Int(int.MinValue, 0, 0);
+            _breakProgress = 0f;
+            _breakingBlockPosition = new Vector3Int(int.MinValue, 0, 0);
             if (landscape != null)
+            {
                 landscape.HideCrack();
+            }
         }
 
-        void Say(string text)
+        private void ShowMessage(string text)
         {
-            message = text;
-            messageUntil = Time.time + 3;
+            _statusMessage = text;
+            _statusMessageEndSeconds = Time.time + 3f;
         }
 
-        void OnGUI()
+        private void OnGUI()
         {
-            if (placeable.Length == 0)
+            if (placeableBlocks == null || placeableBlocks.Length == 0)
+            {
                 return;
+            }
+            if (_selectedIndex < 0 || _selectedIndex >= placeableBlocks.Length)
+            {
+                _selectedIndex = 0;
+            }
             float width = Screen.width;
-            GUI.Label(new Rect(width / 2 - 6, Screen.height / 2 - 11, 20, 22), "+");
-            string help = $"Placing: {placeable[selected].name}  (1-9 or wheel)    Left: break    Right: place    F5/F9: save/load    T: day/night    F1: stats";
-            GUI.Box(new Rect(10, Screen.height - 34, width - 20, 24), help);
-            if (Time.time < messageUntil)
-                GUI.Box(new Rect(width / 2 - 150, Screen.height - 64, 300, 24), message);
+            GUI.Label(new Rect(width * 0.5f - 6f, Screen.height * 0.5f - 11f, 20f, 22f), "+");
+            BlockDefinition selectedBlock = placeableBlocks[_selectedIndex];
+            string blockName = selectedBlock != null ? selectedBlock.name : "None";
+            string helpText = $"Placing: {blockName}  (1-9 or wheel)    Left: break    Right: place    F5/F9: save/load    T: day/night    F1: stats";
+            GUI.Box(new Rect(10f, Screen.height - 34f, width - 20f, 24f), helpText);
+            if (Time.time < _statusMessageEndSeconds)
+            {
+                GUI.Box(new Rect(width * 0.5f - 150f, Screen.height - 64f, 300f, 24f), _statusMessage);
+            }
         }
     }
 }

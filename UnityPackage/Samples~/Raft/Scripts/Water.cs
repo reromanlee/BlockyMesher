@@ -2,22 +2,29 @@ using UnityEngine;
 
 namespace reromanlee.BlockyMesher.Samples
 {
-    /// <summary>A flat sea with a slow swell: the whole surface rises and falls together.</summary>
+    /// <summary>A flat sea with a slow vertical swell.</summary>
     public sealed class Water : MonoBehaviour
     {
-        [SerializeField] float swellHeight = 0.25f;
-        [SerializeField] float swellSeconds = 5;
+        [SerializeField] private float swellHeight = 0.25f;
+        [SerializeField, Min(0.1f)] private float swellSeconds = 5f;
 
-        float baseHeight;
+        private float _baseHeight;
 
         public float SurfaceHeight => transform.position.y;
 
-        void Awake() => baseHeight = transform.position.y;
-
-        void FixedUpdate()
+        private void Awake()
         {
+            _baseHeight = transform.position.y;
+        }
+
+        private void FixedUpdate()
+        {
+            if (swellSeconds <= 0f)
+            {
+                return;
+            }
             Vector3 position = transform.position;
-            position.y = baseHeight + swellHeight * Mathf.Sin(Time.time * 2 * Mathf.PI / swellSeconds);
+            position.y = _baseHeight + swellHeight * Mathf.Sin(Time.time * 2f * Mathf.PI / swellSeconds);
             transform.position = position;
         }
     }

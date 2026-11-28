@@ -1,47 +1,66 @@
 using UnityEngine;
-using UnityEngine.InputSystem;
 
 namespace reromanlee.BlockyMesher.Samples
 {
-    /// <summary>Hold the middle mouse button (or Alt and the left one) to orbit, scroll to zoom.</summary>
+    /// <summary>Hold the middle mouse button (or Alt + left mouse button) to orbit, scroll to zoom.</summary>
     public sealed class OrbitCamera : MonoBehaviour
     {
-        [SerializeField] Transform target;
+        private const float ScrollZoomScale = 1.2f;
 
-        [Tooltip("The point to look at, in the target's own space.")]
-        [SerializeField] Vector3 offset;
+        [SerializeField] private Transform target;
 
-        [SerializeField] float distance = 18;
-        [SerializeField] float sensitivity = 0.25f;
+        [Tooltip("Look target offset in the target transform's local space.")]
+        [SerializeField] private Vector3 offset;
 
-        float yaw = 30;
-        float pitch = 25;
-        Vector3 focus;
+        [SerializeField] private float distance = 18f;
+        [SerializeField] private float sensitivity = 0.25f;
 
-        void Start() => focus = Focus();
+        private float _yawDegrees = 30f;
+        private float _pitchDegrees = 25f;
+        private Vector3 _focusPosition;
 
-        void LateUpdate()
+#if ENABLE_LEGACY_INPUT_MANAGER
+        private bool _wasOrbiting;
+        private Vector3 _previousMousePosition;
+#endif
+
+        private void Start()
         {
-            Mouse mouse = Mouse.current;
-            Keyboard keyboard = Keyboard.current;
-            if (mouse != null)
-            {
-                bool orbiting = mouse.middleButton.isPressed || (mouse.leftButton.isPressed && keyboard != null && keyboard.altKey.isPressed);
-                if (orbiting)
-                {
-                    Vector2 delta = mouse.delta.ReadValue() * sensitivity;
-                    yaw += delta.x;
-                    pitch = Mathf.Clamp(pitch - delta.y, 5, 85);
-                }
-                distance = Mathf.Clamp(distance - mouse.scroll.ReadValue().y * 0.01f, 5, 60);
-            }
-
-            // Follow the bobbing target smoothly rather than rigidly.
-            focus = Vector3.Lerp(focus, Focus(), 1 - Mathf.Exp(-5 * Time.deltaTime));
-            Quaternion rotation = Quaternion.Euler(pitch, yaw, 0);
-            transform.SetPositionAndRotation(focus - rotation * Vector3.forward * distance, rotation);
+            _focusPosition = ResolveFocusPosition();
         }
 
-        Vector3 Focus() => target != null ? target.TransformPoint(offset) : offset;
+        private void LateUpdate()
+        {
+            Vector2 orbitDelta = Vector2.zero;
+            float scrollDelta = 0f;
+
+#if ENABLE_LEGACY_INPUT_MANAGER
+            Vector3 mousePosition = Input.mousePosition;
+            bool isAltHeld = Input.GetKey(KeyCode.LeftAlt) || Input.GetKey(KeyCode.RightAlt);
+            bool isOrbiting = Input.GetMouseButton(2) || (Input.GetMouseButton(0) && isAltHeld);
+            if (isOrbiting && _wasOrbiting)
+            {
+                Vector3 pixelDelta = (mousePosition - _previousMousePosition) * sensitivity;
+                orbitDelta = new Vector2(pixelDelta.x, pixelDelta.y);
+            }
+            _wasOrbiting = isOrbiting;
+            _previousMousePosition = mousePosition;
+            scrollDelta = Input.mouseScrollDelta.y;
+#endif
+
+            _yawDegrees += orbitDelta.x;
+            _pitchDegrees = Mathf.Clamp(_pitchDegrees - orbitDelta.y, 5f, 85f);
+            distance = Mathf.Clamp(distance - scrollDelta * ScrollZoomScale, 5f, 60f);
+
+            // Follow the bobbing target smoothly rather than rigidly.
+            _focusPosition = Vector3.Lerp(_focusPosition, ResolveFocusPosition(), 1f - Mathf.Exp(-5f * Time.deltaTime));
+            Quaternion rotation = Quaternion.Euler(_pitchDegrees, _yawDegrees, 0f);
+            transform.SetPositionAndRotation(_focusPosition - rotation * Vector3.forward * distance, rotation);
+        }
+
+        private Vector3 ResolveFocusPosition()
+        {
+            return target != null ? target.TransformPoint(offset) : offset;
+        }
     }
 }

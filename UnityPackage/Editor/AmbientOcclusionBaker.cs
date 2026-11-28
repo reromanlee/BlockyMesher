@@ -1,4 +1,6 @@
+using System;
 using System.IO;
+using reromanlee.BlockyMesher.Blocks;
 using Unity.Mathematics;
 using UnityEditor;
 using UnityEngine;
@@ -7,7 +9,7 @@ namespace reromanlee.BlockyMesher.Editor
 {
     /// <summary>
     /// Bakes the ambient occlusion tiles: one per combination of solid blocks around a face (256 in
-    /// all, see MeshJob.OcclusionCase), laid out in a 16 × 16 grid read left to right, top to bottom,
+    /// all, see MeshJob.OcclusionCase), laid out in a 16 x 16 grid read left to right, top to bottom,
     /// which is how Unity slices a grid PNG into a 2D array. Tweak <see cref="Strength"/> and
     /// <see cref="Radius"/> and bake again, or paint over the PNG by hand.
     /// </summary>
@@ -22,9 +24,17 @@ namespace reromanlee.BlockyMesher.Editor
         /// <summary>How far a shadow reaches across the face, as a fraction of its width. Kept below 1, see <see cref="Sample"/>.</summary>
         public static float Radius = 0.9f;
 
-        const int Steps = 32;
-        static float normalizedRadius = -1;
-        static float halfDiskWeight;
+        private const int Steps = 32;
+        private static float _normalizedRadius = -1f;
+        private static float _halfDiskWeight;
+
+        /// <summary>Clears cached normalization state across editor reloads.</summary>
+        [InitializeOnLoadMethod]
+        public static void ResetCache()
+        {
+            _normalizedRadius = -1f;
+            _halfDiskWeight = 0f;
+        }
 
         /// <summary>
         /// Brightness at a point (u, v) of a face, 1 being fully lit. Each solid block around the face
@@ -37,50 +47,62 @@ namespace reromanlee.BlockyMesher.Editor
         public static float Sample(int occlusionCase, float u, float v)
         {
             float radius = math.min(Radius, 0.99f);
-            float covered = 0;
+            float covered = 0f;
             for (int j = 0; j < Steps; j++)
-            for (int i = 0; i < Steps; i++)
             {
-                float2 offset = (new float2(i, j) + 0.5f) * (2 * radius / Steps) - radius;
-                float weight = Kernel(math.length(offset), radius);
-                if (weight > 0 && IsSolid(occlusionCase, new float2(u, v) + offset))
-                    covered += weight;
+                for (int i = 0; i < Steps; i++)
+                {
+                    float2 offset = (new float2(i, j) + 0.5f) * (2f * radius / Steps) - radius;
+                    float weight = Kernel(math.length(offset), radius);
+                    if (weight > 0f && IsSolid(occlusionCase, new float2(u, v) + offset))
+                    {
+                        covered += weight;
+                    }
+                }
             }
-            return math.saturate(1 - Strength * covered / HalfDiskWeight(radius));
+            return math.saturate(1f - Strength * covered / HalfDiskWeight(radius));
         }
 
-        static float Kernel(float distance, float radius)
+        private static float Kernel(float distance, float radius)
         {
-            float t = math.saturate(1 - distance / radius);
+            float t = math.saturate(1f - distance / radius);
             return t * t;
         }
 
         /// <summary>The weight a straight wall covers at its foot, which is what <see cref="Strength"/> refers to.</summary>
-        static float HalfDiskWeight(float radius)
+        private static float HalfDiskWeight(float radius)
         {
-            if (normalizedRadius == radius)
-                return halfDiskWeight;
-            halfDiskWeight = 0;
+            if (_normalizedRadius == radius)
+            {
+                return _halfDiskWeight;
+            }
+            _halfDiskWeight = 0f;
             for (int j = 0; j < Steps; j++)
-            for (int i = Steps / 2; i < Steps; i++)
-                halfDiskWeight += Kernel(math.length((new float2(i, j) + 0.5f) * (2 * radius / Steps) - radius), radius);
-            normalizedRadius = radius;
-            return halfDiskWeight;
+            {
+                for (int i = Steps / 2; i < Steps; i++)
+                {
+                    _halfDiskWeight += Kernel(math.length((new float2(i, j) + 0.5f) * (2f * radius / Steps) - radius), radius);
+                }
+            }
+            _normalizedRadius = radius;
+            return _halfDiskWeight;
         }
 
         /// <summary>Whether a point of the face's plane lies over a solid block. The face's own front block is always open.</summary>
-        static bool IsSolid(int occlusionCase, float2 point)
+        private static bool IsSolid(int occlusionCase, float2 point)
         {
             int du = (int)math.floor(point.x);
             int dv = (int)math.floor(point.y);
             if ((du == 0 && dv == 0) || du < -1 || du > 1 || dv < -1 || dv > 1)
+            {
                 return false;
+            }
             int index = (dv + 1) * 3 + du + 1;
             return (occlusionCase & (1 << (index < 4 ? index : index - 1))) != 0;
         }
 
         /// <summary>Tile of a case inside the baked PNG, in pixels from its top-left corner.</summary>
-        public static Vector2Int TileOrigin(int occlusionCase) => new(occlusionCase % Columns * TileSize, occlusionCase / Columns * TileSize);
+        public static Vector2Int TileOrigin(int occlusionCase) => new Vector2Int(occlusionCase % Columns * TileSize, occlusionCase / Columns * TileSize);
 
         [MenuItem("Tools/BlockyMesher/Bake Ambient Occlusion Tiles")]
         public static void Bake()
@@ -91,34 +113,56 @@ namespace reromanlee.BlockyMesher.Editor
             {
                 Vector2Int origin = TileOrigin(occlusionCase);
                 for (int y = 0; y < TileSize; y++)
-                for (int x = 0; x < TileSize; x++)
                 {
-                    // Edge texels sit exactly on the face's edges (the shader samples inset by half a
-                    // texel), so both faces along a shared edge read the very same values there.
-                    float brightness = Sample(occlusionCase, x / (TileSize - 1f), y / (TileSize - 1f));
-                    byte value = (byte)math.round(brightness * 255);
+                    for (int x = 0; x < TileSize; x++)
+                    {
+                        // Edge texels sit exactly on the face's edges (the shader samples inset by half a
+                        // texel), so both faces along a shared edge read the very same values there.
+                        float brightness = Sample(occlusionCase, x / (TileSize - 1f), y / (TileSize - 1f));
+                        byte value = (byte)math.round(brightness * 255f);
 
-                    // Texture rows run bottom to top, the tile grid top to bottom.
-                    int row = size - 1 - (origin.y + (TileSize - 1 - y));
-                    pixels[row * size + origin.x + x] = new Color32(value, value, value, 255);
+                        // Texture rows run bottom to top, the tile grid top to bottom.
+                        int row = size - 1 - (origin.y + (TileSize - 1 - y));
+                        pixels[row * size + origin.x + x] = new Color32(value, value, value, 255);
+                    }
                 }
             }
 
+            string path = BlockRegistry.AmbientOcclusionTexturePath;
+            string fullPath = ResolveAssetFilePath(path);
             var texture = new Texture2D(size, size, TextureFormat.RGB24, false, true);
-            texture.SetPixels32(pixels);
-            string path = BlockRegistry.AmbientOcclusionPath;
-            File.WriteAllBytes(Path.GetFullPath(path), texture.EncodeToPNG());
-            Object.DestroyImmediate(texture);
+            try
+            {
+                texture.SetPixels32(pixels);
+                File.WriteAllBytes(fullPath, texture.EncodeToPNG());
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(texture);
+            }
 
             AssetDatabase.ImportAsset(path);
-            ConfigureImport(path, Columns, Columns, FilterMode.Bilinear, linear: true, singleChannel: true);
+            ConfigureImport(path, Columns, Columns, FilterMode.Bilinear, linear: true, singleChannel: true, wrapMode: TextureWrapMode.Clamp);
             Debug.Log($"Baked 256 ambient occlusion tiles into {path}");
         }
 
         /// <summary>Imports a grid PNG as a 2D texture array, one layer per cell.</summary>
-        public static void ConfigureImport(string path, int columns, int rows, FilterMode filter, bool linear, bool singleChannel)
+        public static void ConfigureImport(
+            string path,
+            int columns,
+            int rows,
+            FilterMode filter,
+            bool linear,
+            bool singleChannel,
+            TextureWrapMode wrapMode = TextureWrapMode.Clamp)
         {
-            var importer = (TextureImporter)AssetImporter.GetAtPath(path);
+            var importer = AssetImporter.GetAtPath(path) as TextureImporter;
+            if (importer == null)
+            {
+                Debug.LogWarning($"AmbientOcclusionBaker: No TextureImporter found at '{path}'.");
+                return;
+            }
+
             var settings = new TextureImporterSettings();
             importer.ReadTextureSettings(settings);
             settings.textureType = TextureImporterType.Default;
@@ -128,7 +172,10 @@ namespace reromanlee.BlockyMesher.Editor
             settings.sRGBTexture = !linear;
             settings.mipmapEnabled = true;
             settings.filterMode = filter;
-            settings.wrapMode = TextureWrapMode.Clamp;
+            settings.wrapMode = wrapMode;
+            settings.wrapModeU = wrapMode;
+            settings.wrapModeV = wrapMode;
+            settings.wrapModeW = wrapMode;
             settings.alphaSource = singleChannel ? TextureImporterAlphaSource.None : TextureImporterAlphaSource.FromInput;
             settings.singleChannelComponent = TextureImporterSingleChannelComponent.Red;
             importer.SetTextureSettings(settings);
@@ -139,6 +186,20 @@ namespace reromanlee.BlockyMesher.Editor
             platform.maxTextureSize = 2048;
             importer.SetPlatformTextureSettings(platform);
             importer.SaveAndReimport();
+        }
+
+        private static string ResolveAssetFilePath(string assetPath)
+        {
+            UnityEditor.PackageManager.PackageInfo packageInfo = UnityEditor.PackageManager.PackageInfo.FindForAssetPath(assetPath);
+            if (packageInfo != null && !string.IsNullOrEmpty(packageInfo.resolvedPath))
+            {
+                string prefix = packageInfo.assetPath + "/";
+                if (assetPath.StartsWith(prefix, StringComparison.Ordinal))
+                {
+                    return Path.Combine(packageInfo.resolvedPath, assetPath.Substring(prefix.Length));
+                }
+            }
+            return Path.GetFullPath(assetPath);
         }
     }
 }

@@ -1,3 +1,4 @@
+using reromanlee.BlockyMesher.Storage;
 using UnityEditor;
 using UnityEngine;
 
@@ -19,23 +20,32 @@ namespace reromanlee.BlockyMesher.Editor
             using (new EditorGUILayout.HorizontalScope())
             {
                 if (GUILayout.Button("Rebuild"))
+                {
                     landscape.Rebuild();
-                if (GUILayout.Button("Save Blocks as Pattern…"))
+                }
+                if (GUILayout.Button("Save Blocks as Pattern..."))
+                {
                     SavePattern(landscape);
+                }
             }
         }
 
-        static void SavePattern(Landscape landscape)
+        private static void SavePattern(Landscape landscape)
         {
             if (!landscape.TryGetBlockBounds(out BoundsInt bounds))
             {
                 EditorUtility.DisplayDialog("Nothing to save", "The landscape has no blocks.", "OK");
                 return;
             }
-            string path = EditorUtility.SaveFilePanelInProject("Save Block Pattern", landscape.name, "asset",
+            string path = EditorUtility.SaveFilePanelInProject(
+                "Save Block Pattern",
+                landscape.name,
+                "asset",
                 "The pattern starts at the lowest corner of the blocks.");
             if (string.IsNullOrEmpty(path))
+            {
                 return;
+            }
             BlockPattern pattern = landscape.Export(bounds);
             AssetDatabase.CreateAsset(pattern, path);
             AssetDatabase.SaveAssets();
