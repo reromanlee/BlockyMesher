@@ -1,273 +1,758 @@
 using System;
 using System.Collections.Generic;
+using reromanlee.BlockyMesher.Common.Coordinates;
+using reromanlee.BlockyMesher.Contracts;
 using Unity.Collections;
 using Unity.Mathematics;
+using UnityEngine;
 
 namespace reromanlee.BlockyMesher.Storage
 {
-    /// <summary>What a single block change did, so the caller knows what to rebuild.</summary>
-    internal struct BlockEdit
-    {
-        public bool Changed;
-        public int OldSkyStart;
-        public int NewSkyStart;
-    }
-
     /// <summary>
-    /// The blocks of one landscape, as columns of sections. Main thread only: jobs never read it,
-    /// they get their own copy of the sections they need, so edits can happen at any time.
+    /// Main-thread column and section block storage with uniform-section compression, bounded native
+    /// buffer pooling, direct 64 KB neighborhood slice copying, and batched pattern placement/export.
     /// </summary>
     internal sealed class BlockStorage : IDisposable
     {
+        public const int DefaultMaxPooledColumnCount = 64;
+        public const int DefaultMaxPooledSectionArrayCount = 256;
+
+        private const int MaxRetainedPatternScratchBlocks = SectionGrid.Volume * 4;
+
         public readonly int SectionsPerColumn;
-        public readonly int Height;
+        public readonly int HeightBlocks;
 
-        readonly BlockTable table;
-        readonly Dictionary<int2, Column> columns = new();
-        readonly Stack<Column> freeColumns = new();
-        readonly Stack<NativeArray<ushort>> freeArrays = new();
+        private readonly NativeArray<BlockDescriptor> _blockDescriptors;
+        private readonly int _maxPooledColumnCount;
+        private readonly int _maxPooledSectionArrayCount;
+        private readonly Dictionary<int2, BlockColumn> _columns = new Dictionary<int2, BlockColumn>();
+        private readonly Stack<BlockColumn> _freeColumns = new Stack<BlockColumn>();
+        private readonly Stack<NativeArray<ushort>> _freeArrays = new Stack<NativeArray<ushort>>();
+        private readonly List<int2> _clearBuffer = new List<int2>();
+        private ushort[] _patternScratch = Array.Empty<ushort>();
+        private bool _isDisposed;
 
-        public BlockStorage(int sectionsPerColumn, BlockTable table)
+        public BlockStorage(
+            int sectionsPerColumn,
+            NativeArray<BlockDescriptor> blockDescriptors,
+            int maxPooledColumnCount = DefaultMaxPooledColumnCount,
+            int maxPooledSectionArrayCount = DefaultMaxPooledSectionArrayCount)
         {
+            if (sectionsPerColumn <= 0)
+            {
+                throw new ArgumentOutOfRangeException(nameof(sectionsPerColumn), sectionsPerColumn, "Sections per column must be positive.");
+            }
             SectionsPerColumn = sectionsPerColumn;
-            Height = sectionsPerColumn * Section.Size;
-            this.table = table;
+            HeightBlocks = sectionsPerColumn * SectionGrid.Size;
+            _blockDescriptors = blockDescriptors;
+            _maxPooledColumnCount = math.max(0, maxPooledColumnCount);
+            _maxPooledSectionArrayCount = math.max(0, maxPooledSectionArrayCount);
         }
 
-        public int ColumnCount => columns.Count;
+        public int ColumnCount => _columns.Count;
         public int MixedSectionCount { get; private set; }
-        public int PooledArrayCount => freeArrays.Count;
+        public int PooledArrayCount => _freeArrays.Count;
+        public int PooledColumnCount => _freeColumns.Count;
 
-        /// <summary>Native memory the blocks take: block arrays in use or pooled, and each column's sky starts.</summary>
-        public long MemoryBytes => (long)(MixedSectionCount + freeArrays.Count) * Section.Volume * sizeof(ushort)
-            + (long)(columns.Count + freeColumns.Count) * Section.Area * sizeof(ushort);
-        public Dictionary<int2, Column>.ValueCollection Columns => columns.Values;
+        /// <summary>Native memory occupied by active and pooled section arrays plus column skylight heightmaps.</summary>
+        public long MemoryBytes => (long)(MixedSectionCount + _freeArrays.Count) * SectionGrid.Volume * sizeof(ushort)
+            + (long)(_columns.Count + _freeColumns.Count) * SectionGrid.Area * sizeof(ushort);
 
-        public bool TryGetColumn(int2 position, out Column column) => columns.TryGetValue(position, out column);
+        public Dictionary<int2, BlockColumn>.ValueCollection Columns => _columns.Values;
 
-        /// <summary>Adds an all-air column, or returns the one already there.</summary>
-        public Column AddColumn(int2 position)
+        public bool TryGetColumn(int2 position, out BlockColumn column) => _columns.TryGetValue(position, out column);
+
+        /// <summary>Adds an all-air column at position, or returns the existing column.</summary>
+        public BlockColumn AddColumn(int2 position)
         {
-            if (columns.TryGetValue(position, out Column column))
+            if (_columns.TryGetValue(position, out BlockColumn column))
+            {
                 return column;
-            column = freeColumns.Count > 0 ? freeColumns.Pop() : new Column(SectionsPerColumn);
+            }
+            column = _freeColumns.Count > 0 ? _freeColumns.Pop() : new BlockColumn(SectionsPerColumn);
             column.Reset(position);
-            columns.Add(position, column);
+            _columns.Add(position, column);
             return column;
         }
 
         public void RemoveColumn(int2 position)
         {
-            if (!columns.Remove(position, out Column column))
+            if (!_columns.Remove(position, out BlockColumn column))
+            {
                 return;
-            for (int i = 0; i < column.Sections.Length; i++)
-                MakeUniform(ref column.Sections[i], 0);
-            freeColumns.Push(column);
+            }
+            for (int sectionIndex = 0; sectionIndex < column.Sections.Length; sectionIndex++)
+            {
+                MakeUniform(ref column.Sections[sectionIndex], 0);
+            }
+            if (_freeColumns.Count < _maxPooledColumnCount)
+            {
+                _freeColumns.Push(column);
+            }
+            else
+            {
+                column.Dispose();
+            }
         }
 
-        /// <summary>Anything outside the stored columns or the world height is air.</summary>
+        /// <summary>Removes all active columns, returning native buffers up to the configured pool ceilings.</summary>
+        public void Clear()
+        {
+            _clearBuffer.Clear();
+            foreach (int2 position in _columns.Keys)
+            {
+                _clearBuffer.Add(position);
+            }
+            for (int index = 0; index < _clearBuffer.Count; index++)
+            {
+                RemoveColumn(_clearBuffer[index]);
+            }
+            _clearBuffer.Clear();
+        }
+
+        /// <summary>Disposes excess pooled native buffers and oversized scratch arrays to reclaim idle RAM.</summary>
+        public void TrimIdlePools(int retainedColumnCount = 4, int retainedArrayCount = 16)
+        {
+            int targetColumns = math.clamp(retainedColumnCount, 0, _maxPooledColumnCount);
+            int targetArrays = math.clamp(retainedArrayCount, 0, _maxPooledSectionArrayCount);
+            while (_freeColumns.Count > targetColumns)
+            {
+                _freeColumns.Pop().Dispose();
+            }
+            while (_freeArrays.Count > targetArrays)
+            {
+                _freeArrays.Pop().Dispose();
+            }
+            if (_patternScratch.Length > MaxRetainedPatternScratchBlocks)
+            {
+                _patternScratch = Array.Empty<ushort>();
+            }
+        }
+
+        /// <summary>Reads one block ID; coordinates outside loaded columns or world height return air (0).</summary>
         public ushort GetBlock(int3 position)
         {
-            if (position.y < 0 || position.y >= Height || !columns.TryGetValue(Section.ColumnOf(position), out Column column))
+            if (position.y < 0 || position.y >= HeightBlocks || !_columns.TryGetValue(SectionGrid.ColumnOf(position), out BlockColumn column))
+            {
                 return 0;
-            return column.Sections[position.y >> 4][Section.Index(position & 15)];
+            }
+            return column.Sections[position.y >> 4][SectionGrid.Index(position & 15)];
         }
 
-        public BlockEdit SetBlock(int3 position, ushort id, bool createColumn)
+        public BlockEditResult SetBlock(int3 position, ushort blockId, bool shouldCreateColumn)
         {
-            var edit = new BlockEdit();
-            if (position.y < 0 || position.y >= Height)
-                return edit;
-            int2 columnPosition = Section.ColumnOf(position);
-            if (!columns.TryGetValue(columnPosition, out Column column))
+            var result = new BlockEditResult();
+            if (position.y < 0 || position.y >= HeightBlocks)
             {
-                if (!createColumn)
-                    return edit;
+                return result;
+            }
+            int2 columnPosition = SectionGrid.ColumnOf(position);
+            if (!_columns.TryGetValue(columnPosition, out BlockColumn column))
+            {
+                if (!shouldCreateColumn)
+                {
+                    return result;
+                }
                 column = AddColumn(columnPosition);
             }
 
             ref SectionBlocks section = ref column.Sections[position.y >> 4];
-            int index = Section.Index(position & 15);
-            if (section[index] == id)
-                return edit;
+            int blockIndex = SectionGrid.Index(position & 15);
+            if (section[blockIndex] == blockId)
+            {
+                return result;
+            }
             if (section.IsUniform)
+            {
                 MakeMixed(ref section);
-            section.Blocks[index] = id;
-
-            int skyIndex = (position.x & 15) | ((position.z & 15) << 4);
-            int skyStart = column.SkyStart[skyIndex];
-            int newSkyStart = skyStart;
-            if (!PassesLight(id))
-            {
-                if (position.y >= skyStart)
-                    newSkyStart = position.y + 1;
             }
-            else if (position.y == skyStart - 1)
-            {
-                newSkyStart = FindSkyStart(column, position.x & 15, position.z & 15, position.y - 1);
-            }
-            column.SkyStart[skyIndex] = (ushort)newSkyStart;
+            section.Blocks[blockIndex] = blockId;
 
-            edit.Changed = true;
-            edit.OldSkyStart = skyStart;
-            edit.NewSkyStart = newSkyStart;
-            return edit;
+            int localX = position.x & 15;
+            int localZ = position.z & 15;
+            int skyIndex = localX | (localZ << 4);
+            int previousSkyStartY = column.SkyStartY[skyIndex];
+            int currentSkyStartY = previousSkyStartY;
+            if (!AllowsLight(blockId))
+            {
+                if (position.y >= previousSkyStartY)
+                {
+                    currentSkyStartY = position.y + 1;
+                }
+            }
+            else if (position.y == previousSkyStartY - 1)
+            {
+                currentSkyStartY = FindSkyStartY(column, localX, localZ, position.y - 1);
+            }
+            column.SkyStartY[skyIndex] = (ushort)currentSkyStartY;
+
+            result.IsChanged = true;
+            result.PreviousSkyStartY = previousSkyStartY;
+            result.CurrentSkyStartY = currentSkyStartY;
+            return result;
         }
 
-        /// <summary>Sets every block from <paramref name="min"/> up to, but not including, <paramref name="max"/>.</summary>
-        public void Fill(int3 min, int3 max, ushort id, bool createColumns)
+        /// <summary>Fills every block in the half-open box [min, max). Fully covered sections stay uniform.</summary>
+        public void Fill(int3 min, int3 max, ushort blockId, bool shouldCreateColumns)
         {
             min.y = math.max(min.y, 0);
-            max.y = math.min(max.y, Height);
+            max.y = math.min(max.y, HeightBlocks);
             if (math.any(min >= max))
-                return;
-
-            int2 firstColumn = Section.ColumnOf(min);
-            int2 lastColumn = Section.ColumnOf(max - 1);
-            for (int columnZ = firstColumn.y; columnZ <= lastColumn.y; columnZ++)
-            for (int columnX = firstColumn.x; columnX <= lastColumn.x; columnX++)
             {
-                var position = new int2(columnX, columnZ);
-                if (!columns.TryGetValue(position, out Column column))
-                {
-                    if (!createColumns)
-                        continue;
-                    column = AddColumn(position);
-                }
-                for (int sectionIndex = min.y >> 4; sectionIndex <= (max.y - 1) >> 4; sectionIndex++)
-                {
-                    int3 sectionOrigin = new int3(columnX, sectionIndex, columnZ) * Section.Size;
-                    int3 localMin = math.max(min - sectionOrigin, 0);
-                    int3 localMax = math.min(max - sectionOrigin, Section.Size);
-                    ref SectionBlocks section = ref column.Sections[sectionIndex];
+                return;
+            }
 
-                    // A section covered completely becomes (or stays) uniform, no matter what it held.
-                    if (math.all(localMin == 0) && math.all(localMax == Section.Size))
+            int2 firstColumn = SectionGrid.ColumnOf(min);
+            int2 lastColumn = SectionGrid.ColumnOf(max - 1);
+            for (int columnZ = firstColumn.y; columnZ <= lastColumn.y; columnZ++)
+            {
+                for (int columnX = firstColumn.x; columnX <= lastColumn.x; columnX++)
+                {
+                    var columnPosition = new int2(columnX, columnZ);
+                    if (!_columns.TryGetValue(columnPosition, out BlockColumn column))
                     {
-                        MakeUniform(ref section, id);
-                        continue;
-                    }
-                    if (section.IsUniform)
-                    {
-                        if (section.UniformId == id)
+                        if (!shouldCreateColumns)
+                        {
                             continue;
-                        MakeMixed(ref section);
+                        }
+                        column = AddColumn(columnPosition);
                     }
-                    for (int y = localMin.y; y < localMax.y; y++)
-                    for (int z = localMin.z; z < localMax.z; z++)
-                    for (int x = localMin.x; x < localMax.x; x++)
-                        section.Blocks[Section.Index(x, y, z)] = id;
-                }
 
-                int2 columnOrigin = new int2(columnX, columnZ) * Section.Size;
-                int2 skyMin = math.max(min.xz - columnOrigin, 0);
-                int2 skyMax = math.min(max.xz - columnOrigin, Section.Size);
-                for (int z = skyMin.y; z < skyMax.y; z++)
-                for (int x = skyMin.x; x < skyMax.x; x++)
-                    column.SkyStart[x | (z << 4)] = (ushort)FindSkyStart(column, x, z, Height - 1);
+                    int firstSectionY = min.y >> 4;
+                    int lastSectionY = (max.y - 1) >> 4;
+                    for (int sectionIndex = firstSectionY; sectionIndex <= lastSectionY; sectionIndex++)
+                    {
+                        int3 sectionOrigin = new int3(columnX, sectionIndex, columnZ) * SectionGrid.Size;
+                        int3 localMin = math.max(min - sectionOrigin, 0);
+                        int3 localMax = math.min(max - sectionOrigin, SectionGrid.Size);
+                        ref SectionBlocks section = ref column.Sections[sectionIndex];
+
+                        if (math.all(localMin == 0) && math.all(localMax == SectionGrid.Size))
+                        {
+                            MakeUniform(ref section, blockId);
+                            continue;
+                        }
+                        if (section.IsUniform)
+                        {
+                            if (section.UniformId == blockId)
+                            {
+                                continue;
+                            }
+                            MakeMixed(ref section);
+                        }
+
+                        Span<ushort> blocksSpan = section.Blocks.AsSpan();
+                        int rowLength = localMax.x - localMin.x;
+                        for (int y = localMin.y; y < localMax.y; y++)
+                        {
+                            for (int z = localMin.z; z < localMax.z; z++)
+                            {
+                                blocksSpan.Slice(SectionGrid.Index(localMin.x, y, z), rowLength).Fill(blockId);
+                            }
+                        }
+                    }
+
+                    int2 columnOrigin = new int2(columnX, columnZ) * SectionGrid.Size;
+                    int2 skyMin = math.max(min.xz - columnOrigin, 0);
+                    int2 skyMax = math.min(max.xz - columnOrigin, SectionGrid.Size);
+                    for (int z = skyMin.y; z < skyMax.y; z++)
+                    {
+                        for (int x = skyMin.x; x < skyMax.x; x++)
+                        {
+                            column.SkyStartY[x | (z << 4)] = (ushort)FindSkyStartY(column, x, z, HeightBlocks - 1);
+                        }
+                    }
+                }
             }
         }
 
-        /// <summary>Turns a mixed section back into a uniform one when all its blocks became equal.</summary>
-        public bool TryCompact(Column column, int sectionIndex)
+        /// <summary>
+        /// Stamps a BlockPattern into storage column-by-column using a reusable scratch buffer and
+        /// recomputes SkyStartY once per affected column instead of per block.
+        /// </summary>
+        public void PlaceBlocks(BlockPattern pattern, int3 origin, bool shouldIncludeAir, bool shouldCreateColumns)
+        {
+            if (pattern == null)
+            {
+                return;
+            }
+            Vector3Int size = pattern.Size;
+            int volume = pattern.Volume;
+            if (volume <= 0 || size.x <= 0 || size.y <= 0 || size.z <= 0)
+            {
+                return;
+            }
+
+            int clampedYStart = math.max(0, -origin.y);
+            int clampedYEnd = math.min(size.y, HeightBlocks - origin.y);
+            if (clampedYStart >= clampedYEnd)
+            {
+                return;
+            }
+
+            if (_patternScratch.Length < volume)
+            {
+                _patternScratch = new ushort[volume];
+            }
+            Span<ushort> patternBlocks = _patternScratch.AsSpan(0, volume);
+            pattern.CopyTo(patternBlocks);
+
+            int3 min = new int3(origin.x, origin.y + clampedYStart, origin.z);
+            int3 max = new int3(origin.x + size.x, origin.y + clampedYEnd, origin.z + size.z);
+            int2 firstColumn = SectionGrid.ColumnOf(min);
+            int2 lastColumn = SectionGrid.ColumnOf(max - 1);
+            int firstSectionY = min.y >> 4;
+            int lastSectionY = (max.y - 1) >> 4;
+
+            for (int columnZ = firstColumn.y; columnZ <= lastColumn.y; columnZ++)
+            {
+                int worldZStart = math.max(min.z, columnZ * SectionGrid.Size);
+                int worldZEnd = math.min(max.z, (columnZ + 1) * SectionGrid.Size);
+                int localZStart = worldZStart - columnZ * SectionGrid.Size;
+                int localZEnd = worldZEnd - columnZ * SectionGrid.Size;
+
+                for (int columnX = firstColumn.x; columnX <= lastColumn.x; columnX++)
+                {
+                    var columnPosition = new int2(columnX, columnZ);
+                    bool hasColumn = _columns.TryGetValue(columnPosition, out BlockColumn column);
+                    if (!hasColumn && !shouldCreateColumns)
+                    {
+                        continue;
+                    }
+
+                    int worldXStart = math.max(min.x, columnX * SectionGrid.Size);
+                    int worldXEnd = math.min(max.x, (columnX + 1) * SectionGrid.Size);
+                    int localXStart = worldXStart - columnX * SectionGrid.Size;
+                    int localXEnd = worldXEnd - columnX * SectionGrid.Size;
+                    int runLengthX = localXEnd - localXStart;
+                    int patternXStart = worldXStart - origin.x;
+
+                    bool columnModified = false;
+                    for (int sectionY = firstSectionY; sectionY <= lastSectionY; sectionY++)
+                    {
+                        int worldYStart = math.max(min.y, sectionY * SectionGrid.Size);
+                        int worldYEnd = math.min(max.y, (sectionY + 1) * SectionGrid.Size);
+
+                        for (int worldY = worldYStart; worldY < worldYEnd; worldY++)
+                        {
+                            int localY = worldY - sectionY * SectionGrid.Size;
+                            int patternYOffset = (worldY - origin.y) * size.z;
+
+                            for (int worldZ = worldZStart; worldZ < worldZEnd; worldZ++)
+                            {
+                                int localZ = worldZ - columnZ * SectionGrid.Size;
+                                int patternRowOffset = (patternYOffset + (worldZ - origin.z)) * size.x + patternXStart;
+                                int sectionRowOffset = SectionGrid.Index(localXStart, localY, localZ);
+
+                                for (int offsetX = 0; offsetX < runLengthX; offsetX++)
+                                {
+                                    ushort blockId = patternBlocks[patternRowOffset + offsetX];
+                                    if (blockId == 0 && !shouldIncludeAir)
+                                    {
+                                        continue;
+                                    }
+                                    if (!hasColumn)
+                                    {
+                                        column = AddColumn(columnPosition);
+                                        hasColumn = true;
+                                    }
+                                    ref SectionBlocks section = ref column.Sections[sectionY];
+                                    int blockIndex = sectionRowOffset + offsetX;
+                                    if (section[blockIndex] == blockId)
+                                    {
+                                        continue;
+                                    }
+                                    if (section.IsUniform)
+                                    {
+                                        MakeMixed(ref section);
+                                    }
+                                    section.Blocks[blockIndex] = blockId;
+                                    columnModified = true;
+                                }
+                            }
+                        }
+                    }
+
+                    if (columnModified)
+                    {
+                        for (int localZ = localZStart; localZ < localZEnd; localZ++)
+                        {
+                            for (int localX = localXStart; localX < localXEnd; localX++)
+                            {
+                                column.SkyStartY[localX | (localZ << 4)] = (ushort)FindSkyStartY(column, localX, localZ, HeightBlocks - 1);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        /// <summary>
+        /// Exports blocks in [min, min + size) into destination (X fastest, then Z, then Y) while
+        /// caching each BlockColumn across its full X/Z span.
+        /// </summary>
+        public void ExportBlocks(int3 min, int3 size, Span<ushort> destination)
+        {
+            if (size.x < 0 || size.y < 0 || size.z < 0)
+            {
+                throw new ArgumentOutOfRangeException(nameof(size), size, "Export size components must be non-negative.");
+            }
+            long volumeLong = (long)size.x * size.y * size.z;
+            if (destination.Length < volumeLong)
+            {
+                throw new ArgumentException($"Destination requires at least {volumeLong} entries, got {destination.Length}.", nameof(destination));
+            }
+            if (volumeLong == 0)
+            {
+                return;
+            }
+
+            int volume = (int)volumeLong;
+            int clampedYStart = math.max(0, -min.y);
+            int clampedYEnd = math.min(size.y, HeightBlocks - min.y);
+            if (clampedYStart >= clampedYEnd)
+            {
+                destination.Slice(0, volume).Clear();
+                return;
+            }
+
+            int sliceArea = size.x * size.z;
+            if (clampedYStart > 0)
+            {
+                destination.Slice(0, clampedYStart * sliceArea).Clear();
+            }
+            if (clampedYEnd < size.y)
+            {
+                destination.Slice(clampedYEnd * sliceArea, (size.y - clampedYEnd) * sliceArea).Clear();
+            }
+
+            int3 clampedMin = new int3(min.x, min.y + clampedYStart, min.z);
+            int3 clampedMax = new int3(min.x + size.x, min.y + clampedYEnd, min.z + size.z);
+            int2 firstColumn = SectionGrid.ColumnOf(clampedMin);
+            int2 lastColumn = SectionGrid.ColumnOf(clampedMax - 1);
+            int firstSectionY = clampedMin.y >> 4;
+            int lastSectionY = (clampedMax.y - 1) >> 4;
+
+            for (int columnZ = firstColumn.y; columnZ <= lastColumn.y; columnZ++)
+            {
+                int worldZStart = math.max(clampedMin.z, columnZ * SectionGrid.Size);
+                int worldZEnd = math.min(clampedMax.z, (columnZ + 1) * SectionGrid.Size);
+
+                for (int columnX = firstColumn.x; columnX <= lastColumn.x; columnX++)
+                {
+                    int worldXStart = math.max(clampedMin.x, columnX * SectionGrid.Size);
+                    int worldXEnd = math.min(clampedMax.x, (columnX + 1) * SectionGrid.Size);
+                    int runLengthX = worldXEnd - worldXStart;
+                    int dstX = worldXStart - min.x;
+                    int srcX = worldXStart - columnX * SectionGrid.Size;
+
+                    bool hasColumn = _columns.TryGetValue(new int2(columnX, columnZ), out BlockColumn column);
+
+                    for (int sectionY = firstSectionY; sectionY <= lastSectionY; sectionY++)
+                    {
+                        int worldYStart = math.max(clampedMin.y, sectionY * SectionGrid.Size);
+                        int worldYEnd = math.min(clampedMax.y, (sectionY + 1) * SectionGrid.Size);
+
+                        if (!hasColumn)
+                        {
+                            FillExportSlice(destination, min, size, worldYStart, worldYEnd, worldZStart, worldZEnd, dstX, runLengthX, 0);
+                            continue;
+                        }
+
+                        SectionBlocks section = column.Sections[sectionY];
+                        if (section.IsUniform)
+                        {
+                            FillExportSlice(destination, min, size, worldYStart, worldYEnd, worldZStart, worldZEnd, dstX, runLengthX, section.UniformId);
+                        }
+                        else
+                        {
+                            ReadOnlySpan<ushort> sectionSpan = section.Blocks.AsReadOnlySpan();
+                            for (int worldY = worldYStart; worldY < worldYEnd; worldY++)
+                            {
+                                int srcY = worldY - sectionY * SectionGrid.Size;
+                                int dstYOffset = (worldY - min.y) * sliceArea + dstX;
+                                for (int worldZ = worldZStart; worldZ < worldZEnd; worldZ++)
+                                {
+                                    int srcOffset = SectionGrid.Index(srcX, srcY, worldZ - columnZ * SectionGrid.Size);
+                                    int dstOffset = dstYOffset + (worldZ - min.z) * size.x;
+                                    sectionSpan.Slice(srcOffset, runLengthX).CopyTo(destination.Slice(dstOffset, runLengthX));
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        /// <summary>
+        /// Directly copies the exact 32x32x32 neighborhood sub-slices (64 KB) and 32x32 box skylight
+        /// start map for one section from its 3x3x3 neighboring sections into job input buffers.
+        /// </summary>
+        public void CopyNeighborhood(
+            int2 columnPosition,
+            int sectionY,
+            bool isSolidBelowWorld,
+            NativeArray<ushort> destinationBlocks,
+            NativeArray<byte> destinationBoxSkyStart)
+        {
+            if (destinationBlocks.Length < NeighborhoodGrid.Volume)
+            {
+                throw new ArgumentException($"Destination blocks require at least {NeighborhoodGrid.Volume} entries, got {destinationBlocks.Length}.", nameof(destinationBlocks));
+            }
+            if (destinationBoxSkyStart.Length < NeighborhoodGrid.Area)
+            {
+                throw new ArgumentException($"Destination box sky start requires at least {NeighborhoodGrid.Area} entries, got {destinationBoxSkyStart.Length}.", nameof(destinationBoxSkyStart));
+            }
+
+            Span<ushort> destinationBlockSpan = destinationBlocks.AsSpan();
+            Span<byte> destinationSkySpan = destinationBoxSkyStart.AsSpan();
+            int boxBottomY = sectionY * SectionGrid.Size - NeighborhoodGrid.BorderBlocks;
+            byte missingSkyStart = (byte)math.clamp(!isSolidBelowWorld ? 0 : -boxBottomY, 0, NeighborhoodGrid.Size);
+
+            for (int dz = -1; dz <= 1; dz++)
+            {
+                int dstStartZ = dz == -1 ? 0 : (dz == 0 ? NeighborhoodGrid.BorderBlocks : NeighborhoodGrid.BorderBlocks + SectionGrid.Size);
+                int srcStartZ = dz == -1 ? NeighborhoodGrid.BorderBlocks : 0;
+                int lengthZ = dz == 0 ? SectionGrid.Size : NeighborhoodGrid.BorderBlocks;
+
+                for (int dx = -1; dx <= 1; dx++)
+                {
+                    int dstStartX = dx == -1 ? 0 : (dx == 0 ? NeighborhoodGrid.BorderBlocks : NeighborhoodGrid.BorderBlocks + SectionGrid.Size);
+                    int srcStartX = dx == -1 ? NeighborhoodGrid.BorderBlocks : 0;
+                    int lengthX = dx == 0 ? SectionGrid.Size : NeighborhoodGrid.BorderBlocks;
+
+                    bool hasColumn = _columns.TryGetValue(columnPosition + new int2(dx, dz), out BlockColumn column);
+
+                    if (hasColumn)
+                    {
+                        ReadOnlySpan<ushort> columnSkySpan = column.SkyStartY.AsReadOnlySpan();
+                        for (int offsetZ = 0; offsetZ < lengthZ; offsetZ++)
+                        {
+                            int srcSkyRow = (srcStartZ + offsetZ) << 4;
+                            int dstSkyRow = (dstStartZ + offsetZ) * NeighborhoodGrid.Size;
+                            for (int offsetX = 0; offsetX < lengthX; offsetX++)
+                            {
+                                int skyStart = columnSkySpan[(srcStartX + offsetX) | srcSkyRow];
+                                int boxSkyStart = (skyStart == 0 && !isSolidBelowWorld) ? 0 : (skyStart - boxBottomY);
+                                destinationSkySpan[dstStartX + offsetX + dstSkyRow] = (byte)math.clamp(boxSkyStart, 0, NeighborhoodGrid.Size);
+                            }
+                        }
+                    }
+                    else
+                    {
+                        for (int offsetZ = 0; offsetZ < lengthZ; offsetZ++)
+                        {
+                            int dstSkyOffset = dstStartX + (dstStartZ + offsetZ) * NeighborhoodGrid.Size;
+                            destinationSkySpan.Slice(dstSkyOffset, lengthX).Fill(missingSkyStart);
+                        }
+                    }
+
+                    for (int dy = -1; dy <= 1; dy++)
+                    {
+                        int dstStartY = dy == -1 ? 0 : (dy == 0 ? NeighborhoodGrid.BorderBlocks : NeighborhoodGrid.BorderBlocks + SectionGrid.Size);
+                        int srcStartY = dy == -1 ? NeighborhoodGrid.BorderBlocks : 0;
+                        int lengthY = dy == 0 ? SectionGrid.Size : NeighborhoodGrid.BorderBlocks;
+
+                        int targetSectionY = sectionY + dy;
+                        if (!hasColumn || targetSectionY < 0 || targetSectionY >= SectionsPerColumn)
+                        {
+                            FillNeighborhoodSlice(destinationBlockSpan, dstStartX, dstStartY, dstStartZ, lengthX, lengthY, lengthZ, 0);
+                            continue;
+                        }
+
+                        SectionBlocks section = column.Sections[targetSectionY];
+                        if (section.IsUniform)
+                        {
+                            FillNeighborhoodSlice(destinationBlockSpan, dstStartX, dstStartY, dstStartZ, lengthX, lengthY, lengthZ, section.UniformId);
+                        }
+                        else
+                        {
+                            ReadOnlySpan<ushort> sourceBlockSpan = section.Blocks.AsReadOnlySpan();
+                            for (int offsetY = 0; offsetY < lengthY; offsetY++)
+                            {
+                                int srcY = srcStartY + offsetY;
+                                int dstY = dstStartY + offsetY;
+                                for (int offsetZ = 0; offsetZ < lengthZ; offsetZ++)
+                                {
+                                    int srcOffset = SectionGrid.Index(srcStartX, srcY, srcStartZ + offsetZ);
+                                    int dstOffset = NeighborhoodGrid.Index(dstStartX, dstY, dstStartZ + offsetZ);
+                                    sourceBlockSpan.Slice(srcOffset, lengthX).CopyTo(destinationBlockSpan.Slice(dstOffset, lengthX));
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        /// <summary>Converts a mixed section back to uniform when every block inside it has the same ID.</summary>
+        public bool TryCompact(BlockColumn column, int sectionIndex)
         {
             ref SectionBlocks section = ref column.Sections[sectionIndex];
             if (section.IsUniform)
-                return true;
-            ushort first = section.Blocks[0];
-            for (int i = 1; i < Section.Volume; i++)
             {
-                if (section.Blocks[i] != first)
-                    return false;
+                return true;
             }
-            MakeUniform(ref section, first);
+            ReadOnlySpan<ushort> blocks = section.Blocks.AsReadOnlySpan();
+            ushort firstBlockId = blocks[0];
+            for (int blockIndex = 1; blockIndex < blocks.Length; blockIndex++)
+            {
+                if (blocks[blockIndex] != firstBlockId)
+                {
+                    return false;
+                }
+            }
+            MakeUniform(ref section, firstBlockId);
             return true;
         }
 
-        /// <summary>Adds a generated column, section by section, as <see cref="ColumnSummaryJob"/> summed it up.</summary>
-        public Column LoadColumn(int2 position, NativeArray<ushort> blocks, NativeArray<int> uniformIds, NativeArray<ushort> skyStart)
+        /// <summary>Loads a generated column using outputs produced by ColumnSummaryJob.</summary>
+        public BlockColumn LoadColumn(
+            int2 position,
+            NativeArray<ushort> blocks,
+            NativeArray<int> uniformIds,
+            NativeArray<ushort> skyStartY)
         {
-            Column column = AddColumn(position);
-            for (int i = 0; i < SectionsPerColumn; i++)
+            BlockColumn column = AddColumn(position);
+            for (int sectionIndex = 0; sectionIndex < SectionsPerColumn; sectionIndex++)
             {
-                ref SectionBlocks section = ref column.Sections[i];
-                if (uniformIds[i] >= 0)
+                ref SectionBlocks section = ref column.Sections[sectionIndex];
+                if (uniformIds[sectionIndex] >= 0)
                 {
-                    MakeUniform(ref section, (ushort)uniformIds[i]);
+                    MakeUniform(ref section, (ushort)uniformIds[sectionIndex]);
                     continue;
                 }
                 if (section.IsUniform)
+                {
                     MakeMixed(ref section, false);
-                NativeArray<ushort>.Copy(blocks, i * Section.Volume, section.Blocks, 0, Section.Volume);
+                }
+                NativeArray<ushort>.Copy(blocks, sectionIndex * SectionGrid.Volume, section.Blocks, 0, SectionGrid.Volume);
             }
-            NativeArray<ushort>.Copy(skyStart, column.SkyStart);
+            NativeArray<ushort>.Copy(skyStartY, column.SkyStartY);
             return column;
         }
 
-        /// <summary>Overwrites a whole section. The sky start is left alone: recompute it once afterwards.</summary>
-        public void ReplaceSection(Column column, int sectionIndex, ReadOnlySpan<ushort> blocks)
+        /// <summary>Overwrites an entire section. Caller must invoke RecomputeSkyStart afterwards.</summary>
+        public void ReplaceSection(BlockColumn column, int sectionIndex, ReadOnlySpan<ushort> blocks)
         {
-            ref SectionBlocks section = ref column.Sections[sectionIndex];
-            ushort first = blocks[0];
-            bool uniform = true;
-            for (int i = 1; i < blocks.Length && uniform; i++)
-                uniform = blocks[i] == first;
-            if (uniform)
+            if (blocks.Length != SectionGrid.Volume)
             {
-                MakeUniform(ref section, first);
+                throw new ArgumentException($"Section data requires {SectionGrid.Volume} blocks, got {blocks.Length}.", nameof(blocks));
+            }
+            ref SectionBlocks section = ref column.Sections[sectionIndex];
+            ushort firstBlockId = blocks[0];
+            bool isUniform = true;
+            for (int blockIndex = 1; blockIndex < blocks.Length; blockIndex++)
+            {
+                if (blocks[blockIndex] != firstBlockId)
+                {
+                    isUniform = false;
+                    break;
+                }
+            }
+            if (isUniform)
+            {
+                MakeUniform(ref section, firstBlockId);
                 return;
             }
             if (section.IsUniform)
+            {
                 MakeMixed(ref section, false);
+            }
             blocks.CopyTo(section.Blocks.AsSpan());
         }
 
-        /// <summary>Sets one block of a section. The sky start is left alone: recompute it once afterwards.</summary>
-        public void SetInSection(Column column, int sectionIndex, int blockIndex, ushort id)
+        /// <summary>Sets a single block inside a section without updating SkyStartY.</summary>
+        public void SetInSection(BlockColumn column, int sectionIndex, int blockIndex, ushort blockId)
         {
             ref SectionBlocks section = ref column.Sections[sectionIndex];
-            if (section[blockIndex] == id)
+            if (section[blockIndex] == blockId)
+            {
                 return;
+            }
             if (section.IsUniform)
+            {
                 MakeMixed(ref section);
-            section.Blocks[blockIndex] = id;
+            }
+            section.Blocks[blockIndex] = blockId;
         }
 
-        public void CopySection(Column column, int sectionIndex, Span<ushort> destination)
+        public void CopySection(BlockColumn column, int sectionIndex, Span<ushort> destination)
         {
+            if (destination.Length < SectionGrid.Volume)
+            {
+                throw new ArgumentException($"Destination requires at least {SectionGrid.Volume} entries, got {destination.Length}.", nameof(destination));
+            }
             SectionBlocks section = column.Sections[sectionIndex];
+            Span<ushort> slice = destination.Slice(0, SectionGrid.Volume);
             if (section.IsUniform)
-                destination.Fill(section.UniformId);
+            {
+                slice.Fill(section.UniformId);
+            }
             else
-                section.Blocks.AsReadOnlySpan().CopyTo(destination);
+            {
+                section.Blocks.AsReadOnlySpan().CopyTo(slice);
+            }
         }
 
-        public void RecomputeSkyStart(Column column)
+        public void RecomputeSkyStart(BlockColumn column)
         {
-            for (int z = 0; z < Section.Size; z++)
-            for (int x = 0; x < Section.Size; x++)
-                column.SkyStart[x | (z << 4)] = (ushort)FindSkyStart(column, x, z, Height - 1);
+            for (int z = 0; z < SectionGrid.Size; z++)
+            {
+                for (int x = 0; x < SectionGrid.Size; x++)
+                {
+                    column.SkyStartY[x | (z << 4)] = (ushort)FindSkyStartY(column, x, z, HeightBlocks - 1);
+                }
+            }
         }
 
         public void Dispose()
         {
-            foreach (Column column in columns.Values)
+            if (_isDisposed)
             {
-                for (int i = 0; i < column.Sections.Length; i++)
-                    MakeUniform(ref column.Sections[i], 0);
+                return;
+            }
+            _isDisposed = true;
+            foreach (BlockColumn column in _columns.Values)
+            {
+                for (int sectionIndex = 0; sectionIndex < column.Sections.Length; sectionIndex++)
+                {
+                    if (column.Sections[sectionIndex].Blocks.IsCreated)
+                    {
+                        column.Sections[sectionIndex].Blocks.Dispose();
+                        column.Sections[sectionIndex].Blocks = default;
+                    }
+                    column.Sections[sectionIndex].UniformId = 0;
+                }
                 column.Dispose();
             }
-            columns.Clear();
-            while (freeColumns.Count > 0)
-                freeColumns.Pop().Dispose();
-            while (freeArrays.Count > 0)
-                freeArrays.Pop().Dispose();
+            _columns.Clear();
+            MixedSectionCount = 0;
+            while (_freeColumns.Count > 0)
+            {
+                _freeColumns.Pop().Dispose();
+            }
+            while (_freeArrays.Count > 0)
+            {
+                _freeArrays.Pop().Dispose();
+            }
+            _clearBuffer.Clear();
+            _patternScratch = Array.Empty<ushort>();
         }
 
-        bool PassesLight(ushort id) => table[id].Is(BlockFlags.LightPasses);
+        private bool AllowsLight(ushort blockId)
+        {
+            if (!_blockDescriptors.IsCreated || _blockDescriptors.Length == 0)
+            {
+                return blockId == 0;
+            }
+            BlockDescriptor descriptor = blockId < _blockDescriptors.Length
+                ? _blockDescriptors[blockId]
+                : _blockDescriptors[0];
+            return descriptor.HasFlag(BlockFlags.AllowsLight);
+        }
 
-        /// <summary>Walks down from <paramref name="fromY"/> to the first block that stops light.</summary>
-        int FindSkyStart(Column column, int x, int z, int fromY)
+        private int FindSkyStartY(BlockColumn column, int x, int z, int fromY)
         {
             int y = fromY;
             while (y >= 0)
@@ -275,38 +760,96 @@ namespace reromanlee.BlockyMesher.Storage
                 ref SectionBlocks section = ref column.Sections[y >> 4];
                 if (section.IsUniform)
                 {
-                    if (!PassesLight(section.UniformId))
+                    if (!AllowsLight(section.UniformId))
+                    {
                         return y + 1;
+                    }
                     y = (y & ~15) - 1;
                     continue;
                 }
-                if (!PassesLight(section.Blocks[Section.Index(x, y & 15, z)]))
+                if (!AllowsLight(section.Blocks[SectionGrid.Index(x, y & 15, z)]))
+                {
                     return y + 1;
+                }
                 y--;
             }
             return 0;
         }
 
-        void MakeMixed(ref SectionBlocks section, bool fill = true)
+        private void MakeMixed(ref SectionBlocks section, bool shouldFill = true)
         {
-            NativeArray<ushort> blocks = freeArrays.Count > 0
-                ? freeArrays.Pop()
-                : new NativeArray<ushort>(Section.Volume, Allocator.Persistent, NativeArrayOptions.UninitializedMemory);
-            for (int i = 0; fill && i < Section.Volume; i++)
-                blocks[i] = section.UniformId;
+            NativeArray<ushort> blocks = _freeArrays.Count > 0
+                ? _freeArrays.Pop()
+                : new NativeArray<ushort>(SectionGrid.Volume, Allocator.Persistent, NativeArrayOptions.UninitializedMemory);
+            if (shouldFill)
+            {
+                blocks.AsSpan().Fill(section.UniformId);
+            }
             section.Blocks = blocks;
             MixedSectionCount++;
         }
 
-        void MakeUniform(ref SectionBlocks section, ushort id)
+        private void MakeUniform(ref SectionBlocks section, ushort blockId)
         {
             if (section.Blocks.IsCreated)
             {
-                freeArrays.Push(section.Blocks);
+                if (_freeArrays.Count < _maxPooledSectionArrayCount)
+                {
+                    _freeArrays.Push(section.Blocks);
+                }
+                else
+                {
+                    section.Blocks.Dispose();
+                }
                 section.Blocks = default;
                 MixedSectionCount--;
             }
-            section.UniformId = id;
+            section.UniformId = blockId;
+        }
+
+        private static void FillNeighborhoodSlice(
+            Span<ushort> destination,
+            int dstStartX,
+            int dstStartY,
+            int dstStartZ,
+            int lengthX,
+            int lengthY,
+            int lengthZ,
+            ushort blockId)
+        {
+            for (int offsetY = 0; offsetY < lengthY; offsetY++)
+            {
+                int dstY = dstStartY + offsetY;
+                for (int offsetZ = 0; offsetZ < lengthZ; offsetZ++)
+                {
+                    int dstOffset = NeighborhoodGrid.Index(dstStartX, dstY, dstStartZ + offsetZ);
+                    destination.Slice(dstOffset, lengthX).Fill(blockId);
+                }
+            }
+        }
+
+        private static void FillExportSlice(
+            Span<ushort> destination,
+            int3 min,
+            int3 size,
+            int worldYStart,
+            int worldYEnd,
+            int worldZStart,
+            int worldZEnd,
+            int dstX,
+            int runLengthX,
+            ushort blockId)
+        {
+            int sliceArea = size.x * size.z;
+            for (int worldY = worldYStart; worldY < worldYEnd; worldY++)
+            {
+                int dstYOffset = (worldY - min.y) * sliceArea + dstX;
+                for (int worldZ = worldZStart; worldZ < worldZEnd; worldZ++)
+                {
+                    int dstOffset = dstYOffset + (worldZ - min.z) * size.x;
+                    destination.Slice(dstOffset, runLengthX).Fill(blockId);
+                }
+            }
         }
     }
 }

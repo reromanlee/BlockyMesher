@@ -1,23 +1,22 @@
 {
   "name": "com.reromanlee.blockymesher",
-  "version": "1.0.0",
+  "version": "2.0.0",
   "displayName": "BlockyMesher",
-  "description": "Minecraft-like block landscapes built on the Job System and Burst: an infinite streaming terrain, or standalone block objects like a raft or a house. Smooth colored lighting and prebaked ambient occlusion, light enough for WebGL. URP.",
-  "unity": "6000.0",
+  "description": "Data-oriented voxel landscape engine built on Unity Jobs and Burst for standalone block objects and infinite streaming worlds. Delivers lossless hybrid greedy meshing, 12-byte vertices, colored lighting, prebaked ambient occlusion, and budgeted WebGL execution across URP and Built-in RP.",
+  "unity": "2022.3",
   "dependencies": {
-    "com.unity.burst": "1.8.26",
-    "com.unity.collections": "2.4.3",
-    "com.unity.mathematics": "1.3.2",
-    "com.unity.render-pipelines.universal": "17.0.0",
+    "com.unity.burst": "1.8.18",
+    "com.unity.collections": "1.2.4",
+    "com.unity.mathematics": "1.2.6",
     "com.unity.modules.physics": "1.0.0"
   },
   "license": "MIT",
+  "licensesUrl": "https://github.com/reromanlee/BlockyMesher/blob/main/LICENSE.md",
   "documentationUrl": "https://github.com/reromanlee/BlockyMesher#readme",
   "changelogUrl": "https://github.com/reromanlee/BlockyMesher/blob/main/CHANGELOG.md",
   "keywords": [
     "voxel",
     "blocks",
-    "minecraft",
     "terrain",
     "procedural",
     "mesh",
@@ -26,16 +25,15 @@
     "webgl",
     "urp"
   ],
-  "licensesUrl": "https://github.com/reromanlee/BlockyMesher/blob/main/LICENSE.md",
   "samples": [
     {
       "displayName": "Infinite Terrain",
-      "description": "Endless hills and caves around a fly camera. Break and place blocks, save and load your edits, and run a day/night cycle that rebuilds no mesh. Needs the Input System package.",
+      "description": "Endless hills and caves around a fly camera with block editing, serialized edit persistence, day-night skylight control, and live metrics overlay.",
       "path": "Samples~/InfiniteTerrain"
     },
     {
       "displayName": "Raft",
-      "description": "A standalone landscape made from a block pattern, floating on water with a Rigidbody. Edit it with the mouse and launch copies of it. Needs the Input System package.",
+      "description": "Standalone block pattern landscape floating on water with merged box colliders, runtime editing, and physics buoyancy.",
       "path": "Samples~/Raft"
     }
   ],

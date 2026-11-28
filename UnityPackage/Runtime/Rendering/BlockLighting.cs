@@ -1,27 +1,53 @@
+using reromanlee.BlockyMesher.Common.Lifecycle;
 using UnityEngine;
 
-namespace reromanlee.BlockyMesher
+namespace reromanlee.BlockyMesher.Rendering
 {
-    /// <summary>Light settings shared by every landscape.</summary>
+    /// <summary>Global skylight color shared by all rendered landscapes.</summary>
     public static class BlockLighting
     {
-        static readonly int SkyColorId = Shader.PropertyToID("_BlockySkyColor");
-        static Color skyColor = Color.white;
+        private static readonly int SkyColorPropertyId = Shader.PropertyToID("_BlockySkyColor");
+        private static Color _skyColor = Color.white;
 
         /// <summary>
-        /// Color of full skylight. Vertices store only how much sky they see, so changing this over
-        /// time gives a day/night cycle without rebuilding any mesh.
+        /// Full skylight color applied in the block shader without rebuilding meshes.
         /// </summary>
         public static Color SkyColor
         {
-            get => skyColor;
+            get => _skyColor;
             set
             {
-                skyColor = value;
-                Shader.SetGlobalColor(SkyColorId, value);
+                _skyColor = value;
+                Apply();
             }
         }
 
-        internal static void Apply() => Shader.SetGlobalColor(SkyColorId, skyColor);
+        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
+        private static void ResetOnSubsystemRegistration()
+        {
+            Reset();
+        }
+
+#if UNITY_EDITOR
+        [UnityEditor.InitializeOnLoadMethod]
+        private static void ResetOnEditorLoad()
+        {
+            Reset();
+        }
+#endif
+
+        internal static void Reset()
+        {
+            _skyColor = Color.white;
+            Apply();
+        }
+
+        internal static void Apply()
+        {
+            if (UnityObjectLifecycle.IsGraphicsDeviceAvailable)
+            {
+                Shader.SetGlobalColor(SkyColorPropertyId, _skyColor);
+            }
+        }
     }
 }

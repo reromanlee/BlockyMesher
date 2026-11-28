@@ -1,3 +1,5 @@
+using reromanlee.BlockyMesher.Common.Coordinates;
+using reromanlee.BlockyMesher.Contracts;
 using Unity.Burst;
 using Unity.Collections;
 using Unity.Jobs;
@@ -7,29 +9,26 @@ using Unity.Profiling;
 namespace reromanlee.BlockyMesher.Meshing
 {
     /// <summary>
-    /// Lights the whole neighborhood from scratch, which is why light is never stored anywhere.
-    /// Skylight: blocks above their column's sky start get the full level, which then spreads
-    /// sideways and down, one level darker per block. Block light spreads the same way from
-    /// light-emitting blocks and carries their color; where lights overlap, the brightest wins.
-    /// Blocks that stop light still receive it (their faces are lit by it) but don't pass it on.
+    /// Computes skylight and colored block light from scratch across the 32x32x32 neighborhood.
+    /// Light levels span 0..7; brightest emitter wins overlaps via level-ordered BFS.
     /// </summary>
     [BurstCompile(CompileSynchronously = true)]
     internal struct LightJob : IJob
     {
-        static readonly ProfilerMarker Marker = new("BlockyMesher.Light");
+        private static readonly ProfilerMarker Marker = new ProfilerMarker("BlockyMesher.Light");
 
         public const int MaxLevel = 7;
 
         [ReadOnly] public NativeArray<ushort> Blocks;
         [ReadOnly] public NativeArray<byte> BoxSkyStart;
-        [ReadOnly] public NativeArray<BlockInfo> BlockInfos;
+        [ReadOnly] public NativeArray<BlockDescriptor> BlockDescriptors;
         public int BoxBottomY;
-        public bool SolidBelowWorld;
+        public bool IsSolidBelowWorld;
 
         public NativeArray<byte> Flags;
         public NativeArray<byte> Sky;
 
-        /// <summary>Level in the low 3 bits, light palette index above them.</summary>
+        /// <summary>Low 3 bits store level (0..7); upper 5 bits store light palette index (0..15).</summary>
         public NativeArray<byte> BlockLight;
 
         public NativeArray<ushort> Queue;
@@ -43,120 +42,184 @@ namespace reromanlee.BlockyMesher.Meshing
             SpreadBlockLight(emitters);
         }
 
-        void PrepareCells(NativeList<int> emitters)
+        private void PrepareCells(NativeList<int> emitters)
         {
-            for (int y = 0; y < Neighborhood.Size; y++)
+            int descriptorCount = BlockDescriptors.Length;
+            for (int y = 0; y < NeighborhoodGrid.Size; y++)
             {
-                bool belowWorld = SolidBelowWorld && BoxBottomY + y < 0;
-                for (int z = 0; z < Neighborhood.Size; z++)
-                for (int x = 0; x < Neighborhood.Size; x++)
+                bool isBelowWorld = IsSolidBelowWorld && (BoxBottomY + y) < 0;
+                int yOffset = y * NeighborhoodGrid.StepY;
+                for (int z = 0; z < NeighborhoodGrid.Size; z++)
                 {
-                    int cell = Neighborhood.Index(x, y, z);
-                    ushort id = Blocks[cell];
-                    BlockInfo info = id < BlockInfos.Length ? BlockInfos[id] : BlockInfos[0];
-                    Flags[cell] = belowWorld ? (byte)(BlockFlags.Opaque | BlockFlags.Collidable) : (byte)info.Flags;
-                    Sky[cell] = (byte)(y >= BoxSkyStart[x + z * Neighborhood.Size] ? MaxLevel : 0);
-                    BlockLight[cell] = 0;
-                    if (info.Emission > 0 && !belowWorld)
-                        emitters.Add((info.Emission << 24) | (info.LightColor << 16) | cell);
+                    int rowOffset = yOffset + z * NeighborhoodGrid.StepZ;
+                    int skyRowOffset = z * NeighborhoodGrid.Size;
+                    for (int x = 0; x < NeighborhoodGrid.Size; x++)
+                    {
+                        int cellIndex = rowOffset + x;
+                        ushort blockId = Blocks[cellIndex];
+                        BlockDescriptor descriptor = blockId < descriptorCount ? BlockDescriptors[blockId] : BlockDescriptors[0];
+                        Flags[cellIndex] = isBelowWorld
+                            ? (byte)(BlockFlags.IsOpaque | BlockFlags.IsCollidable)
+                            : (byte)descriptor.Flags;
+                        Sky[cellIndex] = (byte)(y >= BoxSkyStart[skyRowOffset + x] ? MaxLevel : 0);
+                        BlockLight[cellIndex] = 0;
+                        if (descriptor.EmissionLevel > 0 && !isBelowWorld)
+                        {
+                            emitters.Add((descriptor.EmissionLevel << 24) | (descriptor.LightColorIndex << 16) | cellIndex);
+                        }
+                    }
                 }
             }
         }
 
-        void SpreadSkylight()
+        private void SpreadSkylight()
         {
-            // Only sky blocks beside a column whose sky starts higher can light anything. Everywhere
-            // else their neighbors are sky themselves, or the block that stopped the light.
             int tail = 0;
-            for (int z = 0; z < Neighborhood.Size; z++)
-            for (int x = 0; x < Neighborhood.Size; x++)
+            for (int z = 0; z < NeighborhoodGrid.Size; z++)
             {
-                int start = SkyStartAt(x, z);
-                int end = math.max(math.max(SkyStartAt(x - 1, z), SkyStartAt(x + 1, z)), math.max(SkyStartAt(x, z - 1), SkyStartAt(x, z + 1)));
-                for (int y = start; y < end; y++)
-                    Queue[tail++] = (ushort)Neighborhood.Index(x, y, z);
+                for (int x = 0; x < NeighborhoodGrid.Size; x++)
+                {
+                    int startY = SkyStartAt(x, z);
+                    int neighborMax = math.max(
+                        math.max(SkyStartAt(x - 1, z), SkyStartAt(x + 1, z)),
+                        math.max(SkyStartAt(x, z - 1), SkyStartAt(x, z + 1)));
+                    for (int y = startY; y < neighborMax; y++)
+                    {
+                        Queue[tail++] = (ushort)NeighborhoodGrid.Index(x, y, z);
+                    }
+                }
             }
 
-            // Every seed is at full level, so first come is brightest: each block is lit once.
             int head = 0;
             while (head < tail)
             {
-                int cell = Queue[head++];
-                int level = Sky[cell] - 1;
-                if (level <= 0)
+                int cellIndex = Queue[head++];
+                int nextLevel = Sky[cellIndex] - 1;
+                if (nextLevel <= 0)
+                {
                     continue;
-                int3 position = Neighborhood.Position(cell);
-                if (position.x > 0) LightSky(cell - Neighborhood.StepX, level, ref tail);
-                if (position.x < Neighborhood.Size - 1) LightSky(cell + Neighborhood.StepX, level, ref tail);
-                if (position.y > 0) LightSky(cell - Neighborhood.StepY, level, ref tail);
-                if (position.y < Neighborhood.Size - 1) LightSky(cell + Neighborhood.StepY, level, ref tail);
-                if (position.z > 0) LightSky(cell - Neighborhood.StepZ, level, ref tail);
-                if (position.z < Neighborhood.Size - 1) LightSky(cell + Neighborhood.StepZ, level, ref tail);
+                }
+                int3 position = NeighborhoodGrid.Position(cellIndex);
+                if (position.x > 0)
+                {
+                    PropagateSky(cellIndex - NeighborhoodGrid.StepX, nextLevel, ref tail);
+                }
+                if (position.x < NeighborhoodGrid.Size - 1)
+                {
+                    PropagateSky(cellIndex + NeighborhoodGrid.StepX, nextLevel, ref tail);
+                }
+                if (position.y > 0)
+                {
+                    PropagateSky(cellIndex - NeighborhoodGrid.StepY, nextLevel, ref tail);
+                }
+                if (position.y < NeighborhoodGrid.Size - 1)
+                {
+                    PropagateSky(cellIndex + NeighborhoodGrid.StepY, nextLevel, ref tail);
+                }
+                if (position.z > 0)
+                {
+                    PropagateSky(cellIndex - NeighborhoodGrid.StepZ, nextLevel, ref tail);
+                }
+                if (position.z < NeighborhoodGrid.Size - 1)
+                {
+                    PropagateSky(cellIndex + NeighborhoodGrid.StepZ, nextLevel, ref tail);
+                }
             }
         }
 
-        void SpreadBlockLight(NativeList<int> emitters)
+        private void SpreadBlockLight(NativeList<int> emitters)
         {
             if (emitters.Length == 0)
+            {
                 return;
+            }
 
-            // Handling one level at a time, brightest first, means a block's first light is its
-            // final one: each block is lit (and queued) once, and ties keep the first color.
             emitters.Sort();
-            int next = emitters.Length - 1;
+            int nextEmitterIndex = emitters.Length - 1;
             int head = 0;
             int tail = 0;
             for (int level = MaxLevel; level > 0; level--)
             {
-                while (next >= 0 && emitters[next] >> 24 == level)
+                while (nextEmitterIndex >= 0 && (emitters[nextEmitterIndex] >> 24) == level)
                 {
-                    int emitter = emitters[next--];
-                    LightBlock(emitter & 0xFFFF, level, (emitter >> 16) & 0xFF, true, ref tail);
+                    int packedEmitter = emitters[nextEmitterIndex--];
+                    PropagateBlockLight(packedEmitter & 0xFFFF, level, (packedEmitter >> 16) & 0xFF, true, ref tail);
                 }
 
                 int levelEnd = tail;
                 while (head < levelEnd)
                 {
-                    int cell = Queue[head++];
+                    int cellIndex = Queue[head++];
                     if (level == 1)
+                    {
                         continue;
-                    int color = BlockLight[cell] >> 3;
-                    int3 position = Neighborhood.Position(cell);
-                    if (position.x > 0) LightBlock(cell - Neighborhood.StepX, level - 1, color, false, ref tail);
-                    if (position.x < Neighborhood.Size - 1) LightBlock(cell + Neighborhood.StepX, level - 1, color, false, ref tail);
-                    if (position.y > 0) LightBlock(cell - Neighborhood.StepY, level - 1, color, false, ref tail);
-                    if (position.y < Neighborhood.Size - 1) LightBlock(cell + Neighborhood.StepY, level - 1, color, false, ref tail);
-                    if (position.z > 0) LightBlock(cell - Neighborhood.StepZ, level - 1, color, false, ref tail);
-                    if (position.z < Neighborhood.Size - 1) LightBlock(cell + Neighborhood.StepZ, level - 1, color, false, ref tail);
+                    }
+                    int colorIndex = BlockLight[cellIndex] >> 3;
+                    int nextLevel = level - 1;
+                    int3 position = NeighborhoodGrid.Position(cellIndex);
+                    if (position.x > 0)
+                    {
+                        PropagateBlockLight(cellIndex - NeighborhoodGrid.StepX, nextLevel, colorIndex, false, ref tail);
+                    }
+                    if (position.x < NeighborhoodGrid.Size - 1)
+                    {
+                        PropagateBlockLight(cellIndex + NeighborhoodGrid.StepX, nextLevel, colorIndex, false, ref tail);
+                    }
+                    if (position.y > 0)
+                    {
+                        PropagateBlockLight(cellIndex - NeighborhoodGrid.StepY, nextLevel, colorIndex, false, ref tail);
+                    }
+                    if (position.y < NeighborhoodGrid.Size - 1)
+                    {
+                        PropagateBlockLight(cellIndex + NeighborhoodGrid.StepY, nextLevel, colorIndex, false, ref tail);
+                    }
+                    if (position.z > 0)
+                    {
+                        PropagateBlockLight(cellIndex - NeighborhoodGrid.StepZ, nextLevel, colorIndex, false, ref tail);
+                    }
+                    if (position.z < NeighborhoodGrid.Size - 1)
+                    {
+                        PropagateBlockLight(cellIndex + NeighborhoodGrid.StepZ, nextLevel, colorIndex, false, ref tail);
+                    }
                 }
             }
         }
 
-        int SkyStartAt(int x, int z)
+        private int SkyStartAt(int x, int z)
         {
-            if (x < 0 || z < 0 || x >= Neighborhood.Size || z >= Neighborhood.Size)
+            if (x < 0 || z < 0 || x >= NeighborhoodGrid.Size || z >= NeighborhoodGrid.Size)
+            {
                 return 0;
-            return BoxSkyStart[x + z * Neighborhood.Size];
+            }
+            return BoxSkyStart[x + z * NeighborhoodGrid.Size];
         }
 
-        void LightSky(int cell, int level, ref int tail)
+        private void PropagateSky(int cellIndex, int level, ref int tail)
         {
-            if (Sky[cell] >= level)
+            if (Sky[cellIndex] >= level)
+            {
                 return;
-            Sky[cell] = (byte)level;
-            if (PassesLight(cell))
-                Queue[tail++] = (ushort)cell;
+            }
+            Sky[cellIndex] = (byte)level;
+            if (AllowsLight(cellIndex))
+            {
+                Queue[tail++] = (ushort)cellIndex;
+            }
         }
 
-        void LightBlock(int cell, int level, int color, bool isEmitter, ref int tail)
+        private void PropagateBlockLight(int cellIndex, int level, int colorIndex, bool isEmitter, ref int tail)
         {
-            if ((BlockLight[cell] & 7) >= level)
+            if ((BlockLight[cellIndex] & 7) >= level)
+            {
                 return;
-            BlockLight[cell] = (byte)(level | (color << 3));
-            if (isEmitter || PassesLight(cell))
-                Queue[tail++] = (ushort)cell;
+            }
+            BlockLight[cellIndex] = (byte)(level | (colorIndex << 3));
+            if (isEmitter || AllowsLight(cellIndex))
+            {
+                Queue[tail++] = (ushort)cellIndex;
+            }
         }
 
-        bool PassesLight(int cell) => (Flags[cell] & (byte)BlockFlags.LightPasses) != 0;
+        private bool AllowsLight(int cellIndex) => (Flags[cellIndex] & (byte)BlockFlags.AllowsLight) != 0;
     }
 }
