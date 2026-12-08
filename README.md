@@ -4,9 +4,7 @@ Data-oriented voxel meshing and streaming package for Unity 2022.3 LTS through U
 
 ![Endless terrain with caves](Documentation/Assets/terrain.jpg)
 
-| Colored light | Ambient occlusion | Standalone raft |
-| --- | --- | --- |
-| ![Red and blue lamps lighting a room](Documentation/Assets/colored-light.jpg) | ![Soft shadows where blocks meet](Documentation/Assets/ambient-occlusion.jpg) | ![A raft floating on water](Documentation/Assets/raft.jpg) |
+![Colored light, ambient occlusion, and standalone raft](Documentation/Assets/blockymesher-collage.png)
 
 Attach `Landscape` to any `GameObject` for moving or rotating block structures such as rafts and vehicles, or add `LandscapeStreamer` for endless procedural terrain. Generation, lighting, meshing, and colliders run in Burst jobs on worker threads or inside a main-thread time budget when threads are unavailable.
 
@@ -94,7 +92,7 @@ using UnityEngine;
 Ray ray = playerCamera.ViewportPointToRay(new Vector3(0.5f, 0.5f));
 if (landscape.Raycast(ray, 8f, out BlockHit hit))
 {
-    landscape.SetBlock(isBreaking ? hit.Block : hit.Adjacent, isBreaking ? (ushort)0 : (ushort)stone.id);
+    landscape.SetBlock(isBreaking ? hit.BlockPosition : hit.AdjacentPosition, isBreaking ? (ushort)0 : (ushort)stone.id);
 }
 
 byte[] saved = streamer.SaveEdits();

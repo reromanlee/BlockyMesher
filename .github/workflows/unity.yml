@@ -117,6 +117,7 @@ jobs:
           - 6000.5.11f1
         targetPlatform:
           - WebGL
+          - Android
           - StandaloneLinux64
     steps:
       - name: Free disk space for the Unity image

@@ -28,7 +28,7 @@ Every job runs on `ubuntu-latest` (`1x` Linux runner billing multiplier). Actual
 | --- | --- | --- | --- | --- | --- |
 | `license` | None | Checks `UNITY_LICENSE` or serial credentials | `Check Unity license` | `5` min | None |
 | `tests` | `2022.3.62f3`, `6000.5.11f1` | `EditMode` + `PlayMode` (`testMode: all`) + zero-warning gate | `Tests` | `60` min | `Library-tests-<unityVersion>-*` cache; `test-results-<unityVersion>` (`7` days) |
-| `builds` | `2022.3.62f3`, `6000.5.11f1` | `WebGL`, `StandaloneLinux64` sample players | `Build` | `90` min | `Library-build-<targetPlatform>-<unityVersion>-*` cache |
+| `builds` | `2022.3.62f3`, `6000.5.11f1` | `WebGL`, `Android`, `StandaloneLinux64` sample players | `Build` | `90` min | `Library-build-<targetPlatform>-<unityVersion>-*` cache |
 
 1. `tests` runs `game-ci/unity-test-runner` (`v4.4.0`, `cliVersion: v0.1.69`) with `GAME_CI_COVERAGE_ENABLED: false` (avoiding Unity 6 PlayMode coverage crashes), creates a check run via `githubToken`, and uploads `artifacts` as `test-results-<unityVersion>` (`retention-days: 7`, `if: always()`).
 2. Zero-warning gate (`if: always()`): runs `grep -hs "warning CS" artifacts/*.log` filtered to `UnityPackage` and `Packages/com.reromanlee.blockymesher` so NUnit XML test output is excluded while any C# compiler warning in package sources fails the job with `::error::`.

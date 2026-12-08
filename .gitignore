@@ -1,6 +1,10 @@
-## OS generated files
+## OS and local environment files
+.env
+.DS_Store
+Thumbs.db
 */.DS_Store
 */Thumbs.db
+node_modules/
 
 ## Local agent state
 .claude/
