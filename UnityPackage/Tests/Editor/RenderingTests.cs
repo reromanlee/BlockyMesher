@@ -167,10 +167,17 @@ namespace reromanlee.BlockyMesher.Tests
                 registry.DirectionalShading = 0.75f;
                 registry.OcclusionStrength = 0.6f;
                 registry.MinimumLight = 0.12f;
+                registry.DarkestLightColor = new Color(0.05f, 0.08f, 0.14f, 1f);
+                registry.LightFalloff = 0.45f;
                 registry.AlphaCutoff = 0.35f;
                 Assert.AreEqual(0.75f, opaque.GetFloat("_DirectionalShading"), 1e-4f);
                 Assert.AreEqual(0.6f, opaque.GetFloat("_OcclusionStrength"), 1e-4f);
                 Assert.AreEqual(0.12f, opaque.GetFloat("_MinimumLight"), 1e-4f);
+                Assert.AreEqual(0.45f, opaque.GetFloat("_LightFalloff"), 1e-4f);
+                Color syncedDarkest = opaque.GetColor("_DarkestLightColor");
+                Assert.AreEqual(0.05f, syncedDarkest.r, 1e-3f);
+                Assert.AreEqual(0.08f, syncedDarkest.g, 1e-3f);
+                Assert.AreEqual(0.14f, syncedDarkest.b, 1e-3f);
                 Assert.AreEqual(0.35f, cutout.GetFloat("_Cutoff"), 1e-4f);
             }
             finally
@@ -365,6 +372,131 @@ namespace reromanlee.BlockyMesher.Tests
             {
                 RenderSettings.fog = previousFog;
                 BlockLighting.SkyColor = previousSky;
+                Object.DestroyImmediate(world);
+                Object.DestroyImmediate(registry);
+                Object.DestroyImmediate(block);
+                Object.DestroyImmediate(textures);
+            }
+        }
+
+        [Test]
+        public void DarkestLightColorAndFalloffRenderInUnlitAndDimCaves()
+        {
+            if (!UnityObjectLifecycle.IsGraphicsDeviceAvailable)
+            {
+                Assert.Ignore("GPU pixel readback requires a graphics device.");
+            }
+
+            var textures = new Texture2DArray(16, 16, 1, TextureFormat.RGBA32, false, false)
+            {
+                filterMode = FilterMode.Point,
+                wrapMode = TextureWrapMode.Repeat,
+            };
+            var whitePixels = new Color[256];
+            for (int index = 0; index < whitePixels.Length; index++)
+            {
+                whitePixels[index] = Color.white;
+            }
+            textures.SetPixels(whitePixels, 0);
+            textures.Apply(false, false);
+
+            BlockDefinition block = ScriptableObject.CreateInstance<BlockDefinition>();
+            block.id = 1;
+            block.textures = new FaceTextureIndices(0);
+            block.renderPass = RenderPass.Opaque;
+
+            BlockRegistry registry = ScriptableObject.CreateInstance<BlockRegistry>();
+            registry.textures = textures;
+            registry.ambientOcclusion = AssetDatabase.LoadAssetAtPath<Texture2DArray>(BlockRegistry.AmbientOcclusionTexturePath);
+            registry.cracks = AssetDatabase.LoadAssetAtPath<Texture2DArray>(BlockRegistry.CrackTexturesPath);
+            registry.blocks = new[] { block };
+            registry.DirectionalShading = 0f;
+            registry.OcclusionStrength = 0f;
+
+            var world = new GameObject("DarkestLightWorld");
+            bool previousFog = RenderSettings.fog;
+            Color previousSky = BlockLighting.SkyColor;
+            Color previousDarkest = BlockLighting.DarkestLightColor;
+            try
+            {
+                RenderSettings.fog = false;
+                BlockLighting.SkyColor = Color.white;
+                BlockLighting.ResetDarkestLightColor();
+
+                Landscape landscape = world.AddComponent<Landscape>();
+                landscape.Registry = registry;
+                landscape.SectionsPerColumn = 1;
+                landscape.IsSolidBelowWorld = false;
+                landscape.HasSmoothLighting = false;
+
+                // Sealed dark room (floor y=0, ceiling y=8, four perimeter walls) so (2, 2, 2) has sky == 0.
+                landscape.Fill(new BoundsInt(0, 0, 0, 16, 1, 16), 1);
+                landscape.Fill(new BoundsInt(0, 8, 0, 16, 1, 16), 1);
+                landscape.Fill(new BoundsInt(0, 1, 0, 16, 7, 1), 1);
+                landscape.Fill(new BoundsInt(0, 1, 15, 16, 7, 1), 1);
+                landscape.Fill(new BoundsInt(0, 1, 0, 1, 7, 16), 1);
+                landscape.Fill(new BoundsInt(15, 1, 0, 1, 7, 16), 1);
+                landscape.SetBlock(new Vector3Int(2, 1, 2), 1);
+                landscape.CompleteRebuilds();
+
+                // Per-registry darkestLightColor tint
+                registry.DarkestLightColor = new Color(0.15f, 0.25f, 0.45f, 1f);
+                Texture2D registryCapture = CaptureTopFace(new Vector3(2.5f, 4f, 2.5f));
+                try
+                {
+                    Color sample = registryCapture.GetPixel(32, 32);
+                    Assert.That(sample.b, Is.GreaterThan(sample.g + 0.1f), "Per-registry darkestLightColor blue channel should lead");
+                    Assert.That(sample.g, Is.GreaterThan(sample.r + 0.05f), "Per-registry darkestLightColor green channel should exceed red");
+                    Assert.That(sample.r, Is.GreaterThan(0.08f), "Unlit cave floor must not be pitch black");
+                }
+                finally
+                {
+                    Object.DestroyImmediate(registryCapture);
+                }
+
+                // Global BlockLighting.DarkestLightColor override (without rebuilding meshes)
+                BlockLighting.DarkestLightColor = new Color(0.50f, 0.15f, 0.10f, 1f);
+                Texture2D globalCapture = CaptureTopFace(new Vector3(2.5f, 4f, 2.5f));
+                try
+                {
+                    Color sample = globalCapture.GetPixel(32, 32);
+                    Assert.That(sample.r, Is.GreaterThan(0.40f), "Global BlockLighting.DarkestLightColor should override registry color");
+                    Assert.That(sample.r, Is.GreaterThan(sample.b + 0.25f), "Global override should switch tint to warm red");
+                }
+                finally
+                {
+                    Object.DestroyImmediate(globalCapture);
+                }
+
+                // Open a dim tunnel so skylight reaches (2, 2, 2) at an intermediate level, then compare lightFalloff 0 vs 1.
+                BlockLighting.ResetDarkestLightColor();
+                registry.DarkestLightColor = Color.black;
+                landscape.Fill(new BoundsInt(0, 2, 2, 1, 1, 1), 0); // hole at x=0 -> x=2 has sky = 5 (or distance 3 -> 4/7)
+                landscape.SetBlock(new Vector3Int(5, 1, 2), 1);
+                landscape.CompleteRebuilds();
+
+                registry.LightFalloff = 0f;
+                Texture2D linearCapture = CaptureTopFace(new Vector3(5.5f, 4f, 2.5f));
+                registry.LightFalloff = 1f;
+                Texture2D curvedCapture = CaptureTopFace(new Vector3(5.5f, 4f, 2.5f));
+                try
+                {
+                    float linearBrightness = linearCapture.GetPixel(32, 32).r;
+                    float curvedBrightness = curvedCapture.GetPixel(32, 32).r;
+                    Assert.That(linearBrightness, Is.GreaterThan(0.05f).And.LessThan(0.95f));
+                    Assert.That(curvedBrightness, Is.GreaterThan(linearBrightness + 0.08f), "LightFalloff curve must lift dim mid-cave levels smoothly");
+                }
+                finally
+                {
+                    Object.DestroyImmediate(linearCapture);
+                    Object.DestroyImmediate(curvedCapture);
+                }
+            }
+            finally
+            {
+                RenderSettings.fog = previousFog;
+                BlockLighting.SkyColor = previousSky;
+                BlockLighting.DarkestLightColor = previousDarkest;
                 Object.DestroyImmediate(world);
                 Object.DestroyImmediate(registry);
                 Object.DestroyImmediate(block);

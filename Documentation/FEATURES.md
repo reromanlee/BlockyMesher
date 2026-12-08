@@ -1,6 +1,6 @@
 ### Features
 
-`BlockyMesher` `3.0.0` is a data-oriented voxel engine for Unity `2022.3` LTS through Unity `6+`, engineered for WebGL2, Android (`ARM64` IL2CPP), desktop, and headless servers across URP and Built-in RP.
+`BlockyMesher` `3.1.0` is a data-oriented voxel engine for Unity `2022.3` LTS through Unity `6+`, engineered for WebGL2, Android (`ARM64` IL2CPP), desktop, and headless servers across URP and Built-in RP.
 
 ### Standalone and streamed landscapes
 
@@ -12,7 +12,7 @@
 ### Lossless hybrid greedy meshing and mobile VRAM hygiene
 
 1. Lossless hybrid greedy meshing (`Landscape.IsGreedyMeshingEnabled`): merges adjacent coplanar faces that share `Occlusion == 0`, render pass, block texture layer, and identical four-corner skylight and colored block light while keeping occluded corners and smooth gradients exact (`40%..97%` vertex reduction).
-2. `12`-byte `SectionVertex` and `64 KB` gather: packs section coordinates, `CornerAndFace`, colored block light, texture layer, AO case, and skylight into three `UNorm8x4` attributes; `BlockStorage.CopyNeighborhood` copies only the `32 x 32 x 32` halo (`230,428` bytes total per `SectionBuild`).
+2. `12`-byte `SectionVertex` and configurable neighborhood gather: packs section coordinates, `CornerAndFace`, colored block light, texture layer, AO case, and normalized `UNorm8` skylight into three `UNorm8x4` attributes; `BlockStorage.CopyNeighborhood` copies only the active `(16 + 2 * (LightLevels + 1))^3` halo (`32^3`, `289.0 KB` per `SectionBuild` at default `7` levels; up to `48^3` at `15` levels).
 3. Immediate VRAM reclaim and auto-compaction: `SectionPresenter.Hide()` destroys non-readable GPU meshes immediately upon pooling, and `BlockStorage.TryCompact` reclaims `8 KB` mixed-section arrays automatically when edits return a section to uniform.
 4. Mobile GLES3 and WebGL2 AO safety: `BlockShader.shader` samples mipmap-free `BlockOcclusion.png` at explicit mip `0` (`SAMPLE_TEXTURE2D_ARRAY_LOD` / `UNITY_SAMPLE_TEX2DARRAY_LOD`) inside the `Occlusion > 0` branch so non-uniform derivatives never corrupt pixels on Adreno or Mali GPUs.
 
@@ -31,7 +31,7 @@
 
 ### Lighting, colliders, persistence, and tooling
 
-1. Public `BlockRegistry` shader tuning: configure `OcclusionStrength`, `DirectionalShading`, `MinimumLight`, and `AlphaCutoff` directly on `BlockRegistry` (or inspect materials via `GetMaterial(RenderPass)`) without modifying package shaders.
+1. Configurable lighting controls: set `Landscape.LightLevels` (`1..15`, default `7`) and `BlockDefinition.emissionLevel` (`0..15`) for deeper smooth light propagation; configure `OcclusionStrength`, `DirectionalShading`, `MinimumLight`, `DarkestLightColor`, `LightFalloff` (`0..1`), and `AlphaCutoff` on `BlockRegistry` (or inspect materials via `GetMaterial(RenderPass)`); and override ambient cave darkness globally across terrain, 3D items, and sky clouds via `BlockLighting.DarkestLightColor` with `0` mesh rebuilds.
 2. Dual collider strategies (`ColliderMode.Mesh` with `16`-bit bitmask merging + budgeted PhysX cooking, or `ColliderMode.Boxes` for `Rigidbody` landscapes).
 3. CRC-32 framed `EditJournal` (`v2`, `"BMED"`, atomic rollback, `SaveEdits(Stream)`, `LoadEdits(ReadOnlySpan<byte>)`), `BlockPattern` Scene preview, `CrackOverlay`, `Window > BlockyMesher > Landscape Metrics`, `LandscapeMetricsOverlay`, `CloudLayerEditor`, and three dual-input samples (`InfiniteTerrain`, `Raft`, `ItemShowcase`).
 

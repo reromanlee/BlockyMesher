@@ -152,6 +152,7 @@ MonoBehaviour:
   registry: {fileID: 11400000, guid: 657c20d60f47a6449ac238c6a4b23480, type: 2}
   sectionsPerColumn: 16
   hasSmoothLighting: 1
+  lightLevels: 11
   isSolidBelowWorld: 1
   colliderMode: 0
   frameBudgetMilliseconds: 4

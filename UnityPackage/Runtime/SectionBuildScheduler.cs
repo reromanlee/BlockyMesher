@@ -288,7 +288,16 @@ namespace reromanlee.BlockyMesher
             }
             metrics.QueuedSectionCount = _queued.Count;
             metrics.BuildingSectionCount = _running.Count;
-            metrics.WorkBufferBytes += (long)(_running.Count + _freeBuilds.Count) * SectionBuild.MemoryBytes;
+            long buildBufferBytes = 0L;
+            for (int index = 0; index < _running.Count; index++)
+            {
+                buildBufferBytes += _running[index].Build.MemoryBytes;
+            }
+            foreach (SectionBuild pooledBuild in _freeBuilds)
+            {
+                buildBufferBytes += pooledBuild.MemoryBytes;
+            }
+            metrics.WorkBufferBytes += buildBufferBytes;
         }
 
         public void Dispose()
@@ -409,11 +418,14 @@ namespace reromanlee.BlockyMesher
                 return;
             }
 
-            SectionBuild build = _freeBuilds.Count > 0 ? _freeBuilds.Pop() : new SectionBuild();
+            NeighborhoodLayout layout = NeighborhoodLayout.ForLightLevels(Settings.EffectiveLightLevels);
+            SectionBuild build = _freeBuilds.Count > 0 ? _freeBuilds.Pop() : new SectionBuild(layout);
+            build.EnsureLayout(layout);
             _storage.CopyNeighborhood(
                 sectionPosition.xz,
                 sectionPosition.y,
                 Settings.IsSolidBelowWorld,
+                layout,
                 build.NeighborhoodBlocks,
                 build.NeighborhoodBoxSkyStart);
 

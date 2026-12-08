@@ -66,7 +66,33 @@ namespace reromanlee.BlockyMesher.Tests
                     report.AppendLine($"| {name} | {greedyVerts} | {nonGreedyVerts} | {single:0.000} | {parallel:0.000} | {managed:0.00} |");
                 }
             }
-            report.AppendLine($"Worker threads: {JobsUtility.JobWorkerCount}. SectionBuild native buffer: {SectionBuild.MemoryBytes} bytes.");
+            report.AppendLine($"Worker threads: {JobsUtility.JobWorkerCount}. SectionBuild native buffer (7 levels): {SectionBuild.MemoryBytesFor(NeighborhoodGrid.DefaultLightLevels)} bytes.");
+            Debug.Log(report.ToString());
+        }
+
+        [Test]
+        public void LightLevelScaling()
+        {
+            var report = new StringBuilder("Configurable light levels scaling on Caves section (CopyNeighborhood + LightJob + MeshJob + GPU upload)\n");
+            report.AppendLine("| Light Levels | Box Size | Native Buffer (KB) | Burst 1-thread (ms) | Burst all workers (ms) |");
+            report.AppendLine("| --- | --- | --- | --- | --- |");
+
+            int[] levels = { 7, 11, 15 };
+            for (int levelIndex = 0; levelIndex < levels.Length; levelIndex++)
+            {
+                int lightLevels = levels[levelIndex];
+                using (var world = new BuildHarness(4))
+                {
+                    int sectionY = PopulateScenario(world, "Caves");
+                    world.Settings.IsGreedyMeshingEnabled = true;
+                    world.Settings.LightLevels = lightLevels;
+                    double single = Measure(world, sectionY, parallel: false, runs: 50);
+                    double parallel = Measure(world, sectionY, parallel: true, runs: 50);
+                    NeighborhoodLayout layout = NeighborhoodLayout.ForLightLevels(lightLevels);
+                    double bufferKb = SectionBuild.MemoryBytesFor(lightLevels) / 1024.0;
+                    report.AppendLine($"| {lightLevels} | {layout.Size}^3 | {bufferKb:0.0} | {single:0.000} | {parallel:0.000} |");
+                }
+            }
             Debug.Log(report.ToString());
         }
 
@@ -340,11 +366,12 @@ namespace reromanlee.BlockyMesher.Tests
         private static double Measure(BuildHarness world, int sectionY, bool parallel, int runs = Runs)
         {
             int batch = parallel ? Math.Max(1, JobsUtility.JobWorkerCount) : 1;
+            NeighborhoodLayout layout = NeighborhoodLayout.ForLightLevels(world.Settings.EffectiveLightLevels);
             var builds = new SectionBuild[batch];
             var meshes = new Mesh[batch];
             for (int index = 0; index < batch; index++)
             {
-                builds[index] = new SectionBuild();
+                builds[index] = new SectionBuild(layout);
                 meshes[index] = new Mesh();
             }
             try
@@ -358,6 +385,7 @@ namespace reromanlee.BlockyMesher.Tests
                             int2.zero,
                             sectionY,
                             world.Settings.IsSolidBelowWorld,
+                            layout,
                             builds[index].NeighborhoodBlocks,
                             builds[index].NeighborhoodBoxSkyStart);
                         builds[index].Schedule(

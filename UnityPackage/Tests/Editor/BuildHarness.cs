@@ -46,10 +46,13 @@ namespace reromanlee.BlockyMesher.Tests
             Build.Cancel();
             _builtColumn = column;
             _builtSectionY = sectionY;
+            NeighborhoodLayout layout = NeighborhoodLayout.ForLightLevels(Settings.EffectiveLightLevels);
+            Build.EnsureLayout(layout);
             Storage.CopyNeighborhood(
                 column,
                 sectionY,
                 Settings.IsSolidBelowWorld,
+                layout,
                 Build.NeighborhoodBlocks,
                 Build.NeighborhoodBoxSkyStart);
             Build.Schedule(
@@ -64,14 +67,15 @@ namespace reromanlee.BlockyMesher.Tests
 
         private int CellIndex(int3 worldPosition)
         {
-            int3 box = worldPosition - new int3(_builtColumn.x, _builtSectionY, _builtColumn.y) * SectionGrid.Size + NeighborhoodGrid.BorderBlocks;
-            return NeighborhoodGrid.Index(box.x, box.y, box.z);
+            NeighborhoodLayout layout = Build.Layout;
+            int3 box = worldPosition - new int3(_builtColumn.x, _builtSectionY, _builtColumn.y) * SectionGrid.Size + layout.BorderBlocks;
+            return layout.Index(box.x, box.y, box.z);
         }
 
         public ushort BlockAt(int x, int y, int z) => Build.NeighborhoodBlocks[CellIndex(new int3(x, y, z))];
         public int SkyAt(int x, int y, int z) => Build.Sky[CellIndex(new int3(x, y, z))];
-        public int BlockLightAt(int x, int y, int z) => Build.BlockLight[CellIndex(new int3(x, y, z))] & 7;
-        public int LightColorAt(int x, int y, int z) => Build.BlockLight[CellIndex(new int3(x, y, z))] >> 3;
+        public int BlockLightAt(int x, int y, int z) => Build.BlockLight[CellIndex(new int3(x, y, z))] & LightJob.LevelMask;
+        public int LightColorAt(int x, int y, int z) => Build.BlockLight[CellIndex(new int3(x, y, z))] >> LightJob.ColorShift;
 
         public int VertexCount => Build.Result.vertexCount;
         public int FaceCount => VertexCount / 4;

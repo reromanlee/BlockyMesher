@@ -34,6 +34,8 @@ namespace reromanlee.BlockyMesher.Blocks
         private static readonly int OcclusionStrengthPropertyId = Shader.PropertyToID("_OcclusionStrength");
         private static readonly int DirectionalShadingPropertyId = Shader.PropertyToID("_DirectionalShading");
         private static readonly int MinimumLightPropertyId = Shader.PropertyToID("_MinimumLight");
+        private static readonly int DarkestLightColorPropertyId = Shader.PropertyToID("_DarkestLightColor");
+        private static readonly int LightFalloffPropertyId = Shader.PropertyToID("_LightFalloff");
         private static readonly int CutoffPropertyId = Shader.PropertyToID("_Cutoff");
         private static readonly int SourceBlendPropertyId = Shader.PropertyToID("_SrcBlend");
         private static readonly int DestinationBlendPropertyId = Shader.PropertyToID("_DstBlend");
@@ -69,6 +71,12 @@ namespace reromanlee.BlockyMesher.Blocks
         [Tooltip("Minimum ambient light floor in unlit caves (0..1).")]
         [Range(0f, 1f)] public float minimumLight;
 
+        [Tooltip("Custom darkest ambient light color for unlit caves (for example dark slate so cave geometry stays readable). Overridden when BlockLighting.DarkestLightColor has alpha > 0.")]
+        public Color darkestLightColor = Color.black;
+
+        [Tooltip("Smooth perceptual falloff lift on dim light levels (0 = linear, 1 = soft quadratic ease-out).")]
+        [Range(0f, 1f)] public float lightFalloff;
+
         [Tooltip("Alpha cutoff threshold for Cutout render-pass blocks.")]
         [Range(0f, 1f)] public float alphaCutoff = 0.5f;
 
@@ -103,6 +111,26 @@ namespace reromanlee.BlockyMesher.Blocks
             set
             {
                 minimumLight = Mathf.Clamp01(value);
+                ApplyMaterialSettings();
+            }
+        }
+
+        public Color DarkestLightColor
+        {
+            get => darkestLightColor;
+            set
+            {
+                darkestLightColor = value;
+                ApplyMaterialSettings();
+            }
+        }
+
+        public float LightFalloff
+        {
+            get => lightFalloff;
+            set
+            {
+                lightFalloff = Mathf.Clamp01(value);
                 ApplyMaterialSettings();
             }
         }
@@ -264,7 +292,7 @@ namespace reromanlee.BlockyMesher.Blocks
                 {
                     Flags = flags,
                     Pass = block.renderPass,
-                    EmissionLevel = (byte)Mathf.Clamp(block.emissionLevel, 0, 7),
+                    EmissionLevel = (byte)Mathf.Clamp(block.emissionLevel, 0, BlockDefinition.MaxEmissionLevel),
                     LightColorIndex = (byte)colorIndex,
                 };
 
@@ -299,6 +327,7 @@ namespace reromanlee.BlockyMesher.Blocks
             float clampedOcclusion = Mathf.Clamp01(occlusionStrength);
             float clampedDirectional = Mathf.Clamp01(directionalShading);
             float clampedMinimum = Mathf.Clamp01(minimumLight);
+            float clampedFalloff = Mathf.Clamp01(lightFalloff);
             float clampedCutoff = Mathf.Clamp01(alphaCutoff);
             for (int passIndex = 0; passIndex < materials.Length; passIndex++)
             {
@@ -312,6 +341,8 @@ namespace reromanlee.BlockyMesher.Blocks
                 material.SetFloat(OcclusionStrengthPropertyId, clampedOcclusion);
                 material.SetFloat(DirectionalShadingPropertyId, clampedDirectional);
                 material.SetFloat(MinimumLightPropertyId, clampedMinimum);
+                material.SetColor(DarkestLightColorPropertyId, darkestLightColor);
+                material.SetFloat(LightFalloffPropertyId, clampedFalloff);
                 material.SetFloat(CutoffPropertyId, clampedCutoff);
             }
         }
@@ -461,6 +492,7 @@ namespace reromanlee.BlockyMesher.Blocks
             occlusionStrength = Mathf.Clamp01(occlusionStrength);
             directionalShading = Mathf.Clamp01(directionalShading);
             minimumLight = Mathf.Clamp01(minimumLight);
+            lightFalloff = Mathf.Clamp01(lightFalloff);
             alphaCutoff = Mathf.Clamp01(alphaCutoff);
 #if UNITY_EDITOR
             if (shader == null)

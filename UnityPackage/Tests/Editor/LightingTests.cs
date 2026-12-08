@@ -29,8 +29,8 @@ namespace reromanlee.BlockyMesher.Tests
         {
             _world.Fill(new int3(0, 0, 0), new int3(16, 1, 16), Stone);
             _world.Run();
-            Assert.AreEqual(LightJob.MaxLevel, _world.SkyAt(5, 1, 5));
-            Assert.AreEqual(LightJob.MaxLevel, _world.SkyAt(5, 15, 5));
+            Assert.AreEqual(LightJob.DefaultMaxLevel, _world.SkyAt(5, 1, 5));
+            Assert.AreEqual(LightJob.DefaultMaxLevel, _world.SkyAt(5, 15, 5));
         }
 
         [Test]
@@ -151,11 +151,13 @@ namespace reromanlee.BlockyMesher.Tests
             _world.Fill(new int3(0, 5, 5), new int3(12, 6, 6), Air);
             _world.Run();
 
+            byte expectedBright = (byte)((6 * 255 + 3) / 7);
+            byte expectedDim = (byte)((5 * 255 + 3) / 7);
             SectionVertex[] floor = _world.FacesAt(vertex => vertex.Y == 5 && vertex.X >= 1 && vertex.X <= 2 && vertex.Z >= 5 && vertex.Z <= 6)[0];
             for (int index = 0; index < floor.Length; index++)
             {
                 SectionVertex corner = floor[index];
-                Assert.AreEqual(corner.X == 1 ? 6 : 5, corner.Sky, $"corner at x = {corner.X}");
+                Assert.AreEqual(corner.X == 1 ? expectedBright : expectedDim, corner.Sky, $"corner at x = {corner.X}");
             }
 
             _world.Settings.HasSmoothLighting = false;
@@ -163,7 +165,7 @@ namespace reromanlee.BlockyMesher.Tests
             floor = _world.FacesAt(vertex => vertex.Y == 5 && vertex.X >= 1 && vertex.X <= 2 && vertex.Z >= 5 && vertex.Z <= 6)[0];
             for (int index = 0; index < floor.Length; index++)
             {
-                Assert.AreEqual(5, floor[index].Sky);
+                Assert.AreEqual(expectedDim, floor[index].Sky);
             }
         }
 
@@ -232,8 +234,76 @@ namespace reromanlee.BlockyMesher.Tests
         public void BlockLightingResetsToWhiteOnSubsystemReset()
         {
             BlockLighting.SkyColor = new Color(0.2f, 0.3f, 0.4f, 1f);
+            BlockLighting.DarkestLightColor = new Color(0.05f, 0.06f, 0.09f, 1f);
             BlockLighting.Reset();
             Assert.AreEqual(Color.white, BlockLighting.SkyColor);
+            Assert.AreEqual(Color.clear, BlockLighting.DarkestLightColor);
+        }
+
+        [Test]
+        public void ConfigurableLightLevelsExtendCaveSkyAndEmitterReachUpToFifteen()
+        {
+            _world.Settings.LightLevels = 15;
+            // Solid stone enclosure across x = 0..20 with right end sealed at x = 16..19 so daylight enters only at x = -1.
+            _world.Fill(new int3(0, 4, 0), new int3(20, 10, 16), Stone);
+            _world.Fill(new int3(0, 5, 5), new int3(16, 6, 6), Air);
+            _world.Run();
+
+            Assert.AreEqual(15, _world.SkyAt(-1, 5, 5));
+            for (int x = 0; x < 14; x++)
+            {
+                Assert.AreEqual(14 - x, _world.SkyAt(x, 5, 5), $"sky at x = {x} with 15 light levels");
+            }
+            Assert.AreEqual(0, _world.SkyAt(14, 5, 5));
+            Assert.AreEqual(0, _world.SkyAt(15, 5, 5));
+
+            // Confirm normalized UNorm8 Sky vertex byte spans 0..255 cleanly (15 -> 255).
+            _world.Fill(new int3(0, 0, 0), new int3(16, 1, 16), Stone);
+            _world.Fill(new int3(0, 1, 0), new int3(16, 16, 16), Air);
+            _world.Run();
+            var topFaces = _world.FacesAt(vertex => vertex.Y == 1);
+            Assert.That(topFaces.Count, Is.GreaterThan(0));
+            Assert.AreEqual(255, topFaces[0][0].Sky);
+        }
+
+        [Test]
+        public void FifteenLevelEmitterPropagatesAcrossSectionBorderWithoutSeam()
+        {
+            using (var blocks = new TestBlocks())
+            {
+                blocks.Registry.blocks[RedLamp - 1].emissionLevel = 15;
+                using (var table = blocks.Registry.Bake(Unity.Collections.Allocator.Persistent))
+                using (var storage = new reromanlee.BlockyMesher.Storage.BlockStorage(4, table.Blocks))
+                using (var build = new SectionBuild())
+                {
+                    // Place solid ceiling above both columns so skylight is 0 inside y = 5.
+                    storage.Fill(new int3(-16, 4, 0), new int3(16, 10, 16), Stone, true);
+                    storage.Fill(new int3(-15, 5, 5), new int3(15, 6, 6), Air, true);
+                    // Put a 15-level lamp inside neighbor column (-1, 0) at x = -10.
+                    storage.SetBlock(new int3(-10, 5, 5), RedLamp, true);
+
+                    var settings = new reromanlee.BlockyMesher.Contracts.BuildSettings
+                    {
+                        HasSmoothLighting = true,
+                        IsGreedyMeshingEnabled = true,
+                        LightLevels = 15,
+                    };
+                    reromanlee.BlockyMesher.Common.Coordinates.NeighborhoodLayout layout =
+                        reromanlee.BlockyMesher.Common.Coordinates.NeighborhoodLayout.ForLightLevels(15);
+                    build.EnsureLayout(layout);
+                    storage.CopyNeighborhood(int2.zero, 0, false, layout, build.NeighborhoodBlocks, build.NeighborhoodBoxSkyStart);
+                    build.Schedule(int2.zero, 0, table.Blocks, table.FaceTextureLayers, table.LightPalette, settings).Complete();
+
+                    // Distance from x = -10 to x = 0 is 10 blocks -> level 5; x = 4 is 14 blocks -> level 1; x = 5 -> level 0.
+                    int idxAt0 = layout.Index(0 + layout.BorderBlocks, 5 + layout.BorderBlocks, 5 + layout.BorderBlocks);
+                    int idxAt4 = layout.Index(4 + layout.BorderBlocks, 5 + layout.BorderBlocks, 5 + layout.BorderBlocks);
+                    int idxAt5 = layout.Index(5 + layout.BorderBlocks, 5 + layout.BorderBlocks, 5 + layout.BorderBlocks);
+
+                    Assert.AreEqual(5, build.BlockLight[idxAt0] & LightJob.LevelMask);
+                    Assert.AreEqual(1, build.BlockLight[idxAt4] & LightJob.LevelMask);
+                    Assert.AreEqual(0, build.BlockLight[idxAt5] & LightJob.LevelMask);
+                }
+            }
         }
     }
 }

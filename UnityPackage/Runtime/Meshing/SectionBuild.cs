@@ -10,14 +10,18 @@ using UnityEngine.Rendering;
 namespace reromanlee.BlockyMesher.Meshing
 {
     /// <summary>
-    /// Reusable native workspace for one section build. Holds only the 32x32x32 neighborhood buffers
-    /// (~225 KB, eliminating the 216 KB 27-section staging copy and GatherJob) and runs LightJob -> MeshJob + Colliders.
+    /// Reusable native workspace for one section build sized to the active NeighborhoodLayout
+    /// (32^3 at 7 light levels up to 48^3 at 15 light levels) running LightJob -> MeshJob + Colliders.
     /// </summary>
     internal sealed class SectionBuild : IDisposable
     {
         public static readonly Bounds FallbackSectionBounds = new Bounds(new Vector3(8f, 8f, 8f), new Vector3(16f, 16f, 16f));
 
-        public const int MemoryBytes = NeighborhoodGrid.Volume * (2 + 1 + 1 + 1 + 2) + NeighborhoodGrid.Area + 28;
+        public static int MemoryBytesFor(int lightLevels)
+        {
+            NeighborhoodLayout layout = NeighborhoodLayout.ForLightLevels(lightLevels);
+            return layout.Volume * (2 + 1 + 1 + 1 + 4) + layout.Area + 28;
+        }
 
         private static readonly LightConnectionTable SharedConnectionTable = LightConnectionTable.Create();
 
@@ -25,13 +29,16 @@ namespace reromanlee.BlockyMesher.Meshing
         public int SectionY { get; private set; }
         public JobHandle Handle { get; private set; }
         public ColliderMode Colliders { get; private set; }
+        public NeighborhoodLayout Layout => _layout;
+        public int MemoryBytes => _layout.Volume * (2 + 1 + 1 + 1 + 4) + _layout.Area + 28;
 
-        private NativeArray<ushort> _blocks = new NativeArray<ushort>(NeighborhoodGrid.Volume, Allocator.Persistent, NativeArrayOptions.UninitializedMemory);
-        private NativeArray<byte> _boxSkyStart = new NativeArray<byte>(NeighborhoodGrid.Area, Allocator.Persistent);
-        private NativeArray<byte> _flags = new NativeArray<byte>(NeighborhoodGrid.Volume, Allocator.Persistent, NativeArrayOptions.UninitializedMemory);
-        private NativeArray<byte> _sky = new NativeArray<byte>(NeighborhoodGrid.Volume, Allocator.Persistent, NativeArrayOptions.UninitializedMemory);
-        private NativeArray<byte> _blockLight = new NativeArray<byte>(NeighborhoodGrid.Volume, Allocator.Persistent, NativeArrayOptions.UninitializedMemory);
-        private NativeArray<ushort> _queue = new NativeArray<ushort>(NeighborhoodGrid.Volume, Allocator.Persistent, NativeArrayOptions.UninitializedMemory);
+        private NeighborhoodLayout _layout;
+        private NativeArray<ushort> _blocks;
+        private NativeArray<byte> _boxSkyStart;
+        private NativeArray<byte> _flags;
+        private NativeArray<byte> _sky;
+        private NativeArray<byte> _blockLight;
+        private NativeArray<int> _queue;
         private NativeArray<int> _passMask = new NativeArray<int>(1, Allocator.Persistent);
         private NativeArray<Bounds> _meshBounds = new NativeArray<Bounds>(1, Allocator.Persistent);
         private NativeList<BoxRange> _boxes = new NativeList<BoxRange>(Allocator.Persistent);
@@ -41,6 +48,15 @@ namespace reromanlee.BlockyMesher.Meshing
         private Mesh.MeshDataArray _collisionData;
         private bool _hasCollisionData;
         private bool _isDisposed;
+
+        public SectionBuild() : this(NeighborhoodLayout.Default)
+        {
+        }
+
+        public SectionBuild(NeighborhoodLayout layout)
+        {
+            AllocateNeighborhoodBuffers(layout);
+        }
 
         public NativeArray<ushort> NeighborhoodBlocks => _blocks;
         public NativeArray<byte> NeighborhoodBoxSkyStart => _boxSkyStart;
@@ -53,6 +69,23 @@ namespace reromanlee.BlockyMesher.Meshing
         public Bounds ComputedBounds => _meshBounds[0];
         public int VertexCount => _hasMeshData ? _meshData[0].vertexCount : 0;
         public NativeList<BoxRange> Boxes => _boxes;
+
+        /// <summary>Ensures native neighborhood buffers match the requested light-level layout (0 B when unchanged).</summary>
+        public void EnsureLayout(NeighborhoodLayout layout)
+        {
+            if (_isDisposed)
+            {
+                throw new ObjectDisposedException(nameof(SectionBuild));
+            }
+            if (_layout.Size == layout.Size && _blocks.IsCreated)
+            {
+                _layout = layout;
+                return;
+            }
+            Cancel();
+            DisposeNeighborhoodBuffers();
+            AllocateNeighborhoodBuffers(layout);
+        }
 
         public JobHandle Schedule(
             int2 columnPosition,
@@ -68,6 +101,8 @@ namespace reromanlee.BlockyMesher.Meshing
                 throw new ObjectDisposedException(nameof(SectionBuild));
             }
             Cancel();
+            NeighborhoodLayout targetLayout = NeighborhoodLayout.ForLightLevels(settings.EffectiveLightLevels);
+            EnsureLayout(targetLayout);
 
             ColumnPosition = columnPosition;
             SectionY = sectionY;
@@ -75,10 +110,11 @@ namespace reromanlee.BlockyMesher.Meshing
 
             _meshData = Mesh.AllocateWritableMeshData(1);
             _hasMeshData = true;
-            int boxBottomY = sectionY * SectionGrid.Size - NeighborhoodGrid.BorderBlocks;
+            int boxBottomY = sectionY * SectionGrid.Size - _layout.BorderBlocks;
 
             JobHandle lightHandle = new LightJob
             {
+                Layout = _layout,
                 Blocks = _blocks,
                 BoxSkyStart = _boxSkyStart,
                 BlockDescriptors = blockDescriptors,
@@ -92,6 +128,7 @@ namespace reromanlee.BlockyMesher.Meshing
 
             JobHandle meshHandle = new MeshJob
             {
+                Layout = _layout,
                 Blocks = _blocks,
                 Flags = _flags,
                 Sky = _sky,
@@ -114,6 +151,7 @@ namespace reromanlee.BlockyMesher.Meshing
                 _hasCollisionData = true;
                 collisionHandle = new CollisionMeshJob
                 {
+                    Layout = _layout,
                     Flags = _flags,
                     Output = _collisionData[0],
                 }.Schedule(lightHandle);
@@ -122,6 +160,7 @@ namespace reromanlee.BlockyMesher.Meshing
             {
                 collisionHandle = new BoxMergeJob
                 {
+                    Layout = _layout,
                     Flags = _flags,
                     Boxes = _boxes,
                 }.Schedule(lightHandle);
@@ -178,6 +217,34 @@ namespace reromanlee.BlockyMesher.Meshing
             }
             _isDisposed = true;
             Cancel();
+            DisposeNeighborhoodBuffers();
+            if (_passMask.IsCreated)
+            {
+                _passMask.Dispose();
+            }
+            if (_meshBounds.IsCreated)
+            {
+                _meshBounds.Dispose();
+            }
+            if (_boxes.IsCreated)
+            {
+                _boxes.Dispose();
+            }
+        }
+
+        private void AllocateNeighborhoodBuffers(NeighborhoodLayout layout)
+        {
+            _layout = layout;
+            _blocks = new NativeArray<ushort>(layout.Volume, Allocator.Persistent, NativeArrayOptions.UninitializedMemory);
+            _boxSkyStart = new NativeArray<byte>(layout.Area, Allocator.Persistent);
+            _flags = new NativeArray<byte>(layout.Volume, Allocator.Persistent, NativeArrayOptions.UninitializedMemory);
+            _sky = new NativeArray<byte>(layout.Volume, Allocator.Persistent, NativeArrayOptions.UninitializedMemory);
+            _blockLight = new NativeArray<byte>(layout.Volume, Allocator.Persistent, NativeArrayOptions.UninitializedMemory);
+            _queue = new NativeArray<int>(layout.Volume, Allocator.Persistent, NativeArrayOptions.UninitializedMemory);
+        }
+
+        private void DisposeNeighborhoodBuffers()
+        {
             if (_blocks.IsCreated)
             {
                 _blocks.Dispose();
@@ -201,18 +268,6 @@ namespace reromanlee.BlockyMesher.Meshing
             if (_queue.IsCreated)
             {
                 _queue.Dispose();
-            }
-            if (_passMask.IsCreated)
-            {
-                _passMask.Dispose();
-            }
-            if (_meshBounds.IsCreated)
-            {
-                _meshBounds.Dispose();
-            }
-            if (_boxes.IsCreated)
-            {
-                _boxes.Dispose();
             }
         }
     }
