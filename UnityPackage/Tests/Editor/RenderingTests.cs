@@ -4,6 +4,7 @@ using reromanlee.BlockyMesher.Blocks;
 using reromanlee.BlockyMesher.Common.Lifecycle;
 using reromanlee.BlockyMesher.Contracts;
 using reromanlee.BlockyMesher.Editor;
+using reromanlee.BlockyMesher.Rendering;
 using UnityEditor;
 using UnityEngine;
 using UnityEngine.Rendering;
@@ -175,6 +176,233 @@ namespace reromanlee.BlockyMesher.Tests
             finally
             {
                 Object.DestroyImmediate(registry);
+            }
+        }
+
+        [Test]
+        public void NonGreedyAndGreedyQuadrantUvsMatchWithoutShear()
+        {
+            if (!UnityObjectLifecycle.IsGraphicsDeviceAvailable)
+            {
+                Assert.Ignore("GPU pixel readback requires a graphics device.");
+            }
+
+            var textures = new Texture2DArray(16, 16, 1, TextureFormat.RGBA32, false, false)
+            {
+                filterMode = FilterMode.Point,
+                wrapMode = TextureWrapMode.Repeat,
+            };
+            var tilePixels = new Color[256];
+            for (int y = 0; y < 16; y++)
+            {
+                for (int x = 0; x < 16; x++)
+                {
+                    if (x < 8 && y < 8)
+                    {
+                        tilePixels[y * 16 + x] = Color.red;      // (u<0.5, v<0.5) bottom-left
+                    }
+                    else if (x < 8 && y >= 8)
+                    {
+                        tilePixels[y * 16 + x] = Color.green;    // (u<0.5, v>=0.5) top-left
+                    }
+                    else if (x >= 8 && y >= 8)
+                    {
+                        tilePixels[y * 16 + x] = Color.blue;     // (u>=0.5, v>=0.5) top-right
+                    }
+                    else
+                    {
+                        tilePixels[y * 16 + x] = Color.yellow;   // (u>=0.5, v<0.5) bottom-right
+                    }
+                }
+            }
+            textures.SetPixels(tilePixels, 0);
+            textures.Apply(false, false);
+
+            BlockDefinition block = ScriptableObject.CreateInstance<BlockDefinition>();
+            block.id = 1;
+            block.textures = new FaceTextureIndices(0);
+            block.renderPass = RenderPass.Opaque;
+
+            BlockRegistry registry = ScriptableObject.CreateInstance<BlockRegistry>();
+            registry.textures = textures;
+            registry.ambientOcclusion = AssetDatabase.LoadAssetAtPath<Texture2DArray>(BlockRegistry.AmbientOcclusionTexturePath);
+            registry.cracks = AssetDatabase.LoadAssetAtPath<Texture2DArray>(BlockRegistry.CrackTexturesPath);
+            registry.blocks = new[] { block };
+            registry.DirectionalShading = 0f;
+
+            var world = new GameObject("UvRegressionWorld");
+            bool previousFog = RenderSettings.fog;
+            Color previousSky = BlockLighting.SkyColor;
+            try
+            {
+                RenderSettings.fog = false;
+                BlockLighting.SkyColor = Color.white;
+
+                Landscape landscape = world.AddComponent<Landscape>();
+                landscape.Registry = registry;
+                landscape.SectionsPerColumn = 1;
+                landscape.IsSolidBelowWorld = false;
+
+                bool[] greedyModes = { false, true };
+                for (int modeIndex = 0; modeIndex < greedyModes.Length; modeIndex++)
+                {
+                    bool isGreedy = greedyModes[modeIndex];
+                    landscape.IsGreedyMeshingEnabled = isGreedy;
+                    landscape.Clear();
+                    landscape.SetBlock(new Vector3Int(2, 1, 2), 1);
+                    landscape.CompleteRebuilds();
+
+                    Texture2D capture = CaptureTopFace(new Vector3(2.5f, 4f, 2.5f));
+                    try
+                    {
+                        Color bottomLeft = capture.GetPixel(16, 16);
+                        Color topLeft = capture.GetPixel(16, 48);
+                        Color topRight = capture.GetPixel(48, 48);
+                        Color bottomRight = capture.GetPixel(48, 16);
+
+                        Assert.That(bottomLeft.r, Is.GreaterThan(0.75f), $"greedy={isGreedy} bottom-left should be red");
+                        Assert.That(bottomLeft.g, Is.LessThan(0.2f), $"greedy={isGreedy} bottom-left should be red");
+
+                        Assert.That(topLeft.g, Is.GreaterThan(0.75f), $"greedy={isGreedy} top-left should be green");
+                        Assert.That(topLeft.r, Is.LessThan(0.2f), $"greedy={isGreedy} top-left should be green");
+
+                        Assert.That(topRight.b, Is.GreaterThan(0.75f), $"greedy={isGreedy} top-right should be blue");
+                        Assert.That(topRight.r, Is.LessThan(0.2f), $"greedy={isGreedy} top-right should be blue");
+
+                        Assert.That(bottomRight.r, Is.GreaterThan(0.75f), $"greedy={isGreedy} bottom-right should be yellow");
+                        Assert.That(bottomRight.g, Is.GreaterThan(0.75f), $"greedy={isGreedy} bottom-right should be yellow");
+                        Assert.That(bottomRight.b, Is.LessThan(0.2f), $"greedy={isGreedy} bottom-right should be yellow");
+                    }
+                    finally
+                    {
+                        Object.DestroyImmediate(capture);
+                    }
+                }
+            }
+            finally
+            {
+                RenderSettings.fog = previousFog;
+                BlockLighting.SkyColor = previousSky;
+                Object.DestroyImmediate(world);
+                Object.DestroyImmediate(registry);
+                Object.DestroyImmediate(block);
+                Object.DestroyImmediate(textures);
+            }
+        }
+
+        [Test]
+        public void AmbientOcclusionShadowAlignsWithOccludingEdge()
+        {
+            if (!UnityObjectLifecycle.IsGraphicsDeviceAvailable)
+            {
+                Assert.Ignore("GPU pixel readback requires a graphics device.");
+            }
+
+            var textures = new Texture2DArray(16, 16, 1, TextureFormat.RGBA32, false, false)
+            {
+                filterMode = FilterMode.Point,
+                wrapMode = TextureWrapMode.Repeat,
+            };
+            var whitePixels = new Color[256];
+            for (int index = 0; index < whitePixels.Length; index++)
+            {
+                whitePixels[index] = Color.white;
+            }
+            textures.SetPixels(whitePixels, 0);
+            textures.Apply(false, false);
+
+            BlockDefinition block = ScriptableObject.CreateInstance<BlockDefinition>();
+            block.id = 1;
+            block.textures = new FaceTextureIndices(0);
+            block.renderPass = RenderPass.Opaque;
+
+            BlockRegistry registry = ScriptableObject.CreateInstance<BlockRegistry>();
+            registry.textures = textures;
+            registry.ambientOcclusion = AssetDatabase.LoadAssetAtPath<Texture2DArray>(BlockRegistry.AmbientOcclusionTexturePath);
+            registry.cracks = AssetDatabase.LoadAssetAtPath<Texture2DArray>(BlockRegistry.CrackTexturesPath);
+            registry.blocks = new[] { block };
+            registry.DirectionalShading = 0f;
+            registry.OcclusionStrength = 1f;
+
+            var world = new GameObject("AoRegressionWorld");
+            bool previousFog = RenderSettings.fog;
+            Color previousSky = BlockLighting.SkyColor;
+            try
+            {
+                RenderSettings.fog = false;
+                BlockLighting.SkyColor = Color.white;
+
+                Landscape landscape = world.AddComponent<Landscape>();
+                landscape.Registry = registry;
+                landscape.SectionsPerColumn = 1;
+                landscape.IsSolidBelowWorld = false;
+                landscape.HasSmoothLighting = false;
+
+                // Floor block at (2, 1, 2); single solid occluding wall strictly along its +Z (+V) edge.
+                landscape.SetBlock(new Vector3Int(2, 1, 2), 1);
+                landscape.SetBlock(new Vector3Int(2, 2, 3), 1);
+                landscape.CompleteRebuilds();
+
+                Texture2D capture = CaptureTopFace(new Vector3(2.5f, 4f, 2.5f));
+                try
+                {
+                    float nearWallEdge = capture.GetPixel(32, 60).r;   // +Z (+V) edge touching wall
+                    float oppositeEdge = capture.GetPixel(32, 4).r;    // -Z (-V) open edge
+                    float leftEdge = capture.GetPixel(4, 32).r;        // -X (-U) symmetric side
+                    float rightEdge = capture.GetPixel(60, 32).r;      // +X (+U) symmetric side
+
+                    Assert.That(nearWallEdge, Is.LessThan(0.72f), "Edge touching solid wall must be darkened by AO");
+                    Assert.That(oppositeEdge, Is.GreaterThan(0.92f), "Opposite open edge must remain fully lit");
+                    Assert.That(Mathf.Abs(leftEdge - rightEdge), Is.LessThan(0.05f), "Left and right edges must be symmetric");
+                    Assert.That(leftEdge, Is.GreaterThan(0.85f), "Unoccluded side edges must stay bright");
+                }
+                finally
+                {
+                    Object.DestroyImmediate(capture);
+                }
+            }
+            finally
+            {
+                RenderSettings.fog = previousFog;
+                BlockLighting.SkyColor = previousSky;
+                Object.DestroyImmediate(world);
+                Object.DestroyImmediate(registry);
+                Object.DestroyImmediate(block);
+                Object.DestroyImmediate(textures);
+            }
+        }
+
+        private static Texture2D CaptureTopFace(Vector3 cameraPosition)
+        {
+            var cameraObject = new GameObject("RegressionCamera");
+            var renderTexture = new RenderTexture(64, 64, 24, RenderTextureFormat.ARGB32);
+            var readback = new Texture2D(64, 64, TextureFormat.RGB24, false);
+            try
+            {
+                Camera camera = cameraObject.AddComponent<Camera>();
+                camera.transform.SetPositionAndRotation(cameraPosition, Quaternion.LookRotation(Vector3.down, Vector3.forward));
+                camera.orthographic = true;
+                camera.orthographicSize = 0.5f;
+                camera.aspect = 1f;
+                camera.clearFlags = CameraClearFlags.SolidColor;
+                camera.backgroundColor = Color.magenta;
+                camera.nearClipPlane = 0.1f;
+                camera.farClipPlane = 20f;
+                camera.targetTexture = renderTexture;
+                camera.Render();
+
+                RenderTexture previous = RenderTexture.active;
+                RenderTexture.active = renderTexture;
+                readback.ReadPixels(new Rect(0f, 0f, 64f, 64f), 0, 0);
+                readback.Apply(false, false);
+                RenderTexture.active = previous;
+                camera.targetTexture = null;
+                return readback;
+            }
+            finally
+            {
+                Object.DestroyImmediate(cameraObject);
+                Object.DestroyImmediate(renderTexture);
             }
         }
 

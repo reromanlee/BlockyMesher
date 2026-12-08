@@ -55,7 +55,10 @@ Shader "reromanlee/BlockyMesher/Blocks"
         {
             if (isGreedy == 0u)
             {
-                return float2((float)(corner & 1u), (float)((corner >> 1u) & 1u));
+                // Corners follow FaceFrame clockwise winding: 0=(0,0), 1=(0,1), 2=(1,1), 3=(1,0).
+                float u = (float)((corner >> 1u) & 1u);
+                float v = (float)((corner ^ (corner >> 1u)) & 1u);
+                return float2(u, v);
             }
             if (faceIndex == 0u)
             {
@@ -272,7 +275,10 @@ Shader "reromanlee/BlockyMesher/Blocks"
             {
                 if (isGreedy == 0u)
                 {
-                    return float2((float)(corner & 1u), (float)((corner >> 1u) & 1u));
+                    // Corners follow FaceFrame clockwise winding: 0=(0,0), 1=(0,1), 2=(1,1), 3=(1,0).
+                    float u = (float)((corner >> 1u) & 1u);
+                    float v = (float)((corner ^ (corner >> 1u)) & 1u);
+                    return float2(u, v);
                 }
                 if (faceIndex == 0u)
                 {
