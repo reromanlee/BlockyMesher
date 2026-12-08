@@ -28,3 +28,9 @@ MonoBehaviour:
   ambientOcclusion: {fileID: 18700000, guid: 0cf711af18e20b24e98671684fbaa881, type: 3}
   crackShader: {fileID: 4800000, guid: aedfe922040cd4842b965374308e7c3a, type: 3}
   cracks: {fileID: 18700000, guid: 1241413faa00e7c45a0adfceb15ce980, type: 3}
+  occlusionStrength: 1
+  directionalShading: 0.35
+  minimumLight: 0
+  darkestLightColor: {r: 0.04, g: 0.05, b: 0.07, a: 1}
+  lightFalloff: 0.35
+  alphaCutoff: 0.5

@@ -9,16 +9,24 @@ using Unity.Profiling;
 namespace reromanlee.BlockyMesher.Meshing
 {
     /// <summary>
-    /// Computes skylight and colored block light from scratch across the 32x32x32 neighborhood.
-    /// Light levels span 0..7; brightest emitter wins overlaps via level-ordered BFS.
+    /// Computes skylight and colored block light from scratch across the section neighborhood box.
+    /// Light levels span 0..Layout.LightLevels (configurable 1..15); brightest emitter wins overlaps via level-ordered BFS.
     /// </summary>
     [BurstCompile(CompileSynchronously = true)]
     internal struct LightJob : IJob
     {
         private static readonly ProfilerMarker Marker = new ProfilerMarker("BlockyMesher.Light");
 
-        public const int MaxLevel = 7;
+        public const int DefaultMaxLevel = NeighborhoodGrid.DefaultLightLevels;
+        public const int MaxSupportedLevel = NeighborhoodGrid.MaxLightLevels;
+        public const int LevelMask = 0xF;
+        public const int ColorShift = 4;
 
+        private const int EmitterCellMask = 0x1FFFF;
+        private const int EmitterColorShift = 17;
+        private const int EmitterLevelShift = 21;
+
+        public NeighborhoodLayout Layout;
         [ReadOnly] public NativeArray<ushort> Blocks;
         [ReadOnly] public NativeArray<byte> BoxSkyStart;
         [ReadOnly] public NativeArray<BlockDescriptor> BlockDescriptors;
@@ -28,10 +36,10 @@ namespace reromanlee.BlockyMesher.Meshing
         public NativeArray<byte> Flags;
         public NativeArray<byte> Sky;
 
-        /// <summary>Low 3 bits store level (0..7); upper 5 bits store light palette index (0..15).</summary>
+        /// <summary>Low 4 bits store level (0..15); upper 4 bits store light palette index (0..15).</summary>
         public NativeArray<byte> BlockLight;
 
-        public NativeArray<ushort> Queue;
+        public NativeArray<int> Queue;
 
         public void Execute()
         {
@@ -45,15 +53,18 @@ namespace reromanlee.BlockyMesher.Meshing
         private void PrepareCells(NativeList<int> emitters)
         {
             int descriptorCount = BlockDescriptors.Length;
-            for (int y = 0; y < NeighborhoodGrid.Size; y++)
+            int boxSize = Layout.Size;
+            int maxLevel = Layout.LightLevels;
+
+            for (int y = 0; y < boxSize; y++)
             {
                 bool isBelowWorld = IsSolidBelowWorld && (BoxBottomY + y) < 0;
-                int yOffset = y * NeighborhoodGrid.StepY;
-                for (int z = 0; z < NeighborhoodGrid.Size; z++)
+                int yOffset = y * Layout.StepY;
+                for (int z = 0; z < boxSize; z++)
                 {
-                    int rowOffset = yOffset + z * NeighborhoodGrid.StepZ;
-                    int skyRowOffset = z * NeighborhoodGrid.Size;
-                    for (int x = 0; x < NeighborhoodGrid.Size; x++)
+                    int rowOffset = yOffset + z * Layout.StepZ;
+                    int skyRowOffset = z * boxSize;
+                    for (int x = 0; x < boxSize; x++)
                     {
                         int cellIndex = rowOffset + x;
                         ushort blockId = Blocks[cellIndex];
@@ -61,11 +72,13 @@ namespace reromanlee.BlockyMesher.Meshing
                         Flags[cellIndex] = isBelowWorld
                             ? (byte)(BlockFlags.IsOpaque | BlockFlags.IsCollidable)
                             : (byte)descriptor.Flags;
-                        Sky[cellIndex] = (byte)(y >= BoxSkyStart[skyRowOffset + x] ? MaxLevel : 0);
+                        Sky[cellIndex] = (byte)(y >= BoxSkyStart[skyRowOffset + x] ? maxLevel : 0);
                         BlockLight[cellIndex] = 0;
                         if (descriptor.EmissionLevel > 0 && !isBelowWorld)
                         {
-                            emitters.Add((descriptor.EmissionLevel << 24) | (descriptor.LightColorIndex << 16) | cellIndex);
+                            int clampedLevel = math.min(descriptor.EmissionLevel, maxLevel);
+                            int colorIndex = descriptor.LightColorIndex & LevelMask;
+                            emitters.Add((clampedLevel << EmitterLevelShift) | (colorIndex << EmitterColorShift) | (cellIndex & EmitterCellMask));
                         }
                     }
                 }
@@ -74,10 +87,11 @@ namespace reromanlee.BlockyMesher.Meshing
 
         private void SpreadSkylight()
         {
+            int boxSize = Layout.Size;
             int tail = 0;
-            for (int z = 0; z < NeighborhoodGrid.Size; z++)
+            for (int z = 0; z < boxSize; z++)
             {
-                for (int x = 0; x < NeighborhoodGrid.Size; x++)
+                for (int x = 0; x < boxSize; x++)
                 {
                     int startY = SkyStartAt(x, z);
                     int neighborMax = math.max(
@@ -85,11 +99,12 @@ namespace reromanlee.BlockyMesher.Meshing
                         math.max(SkyStartAt(x, z - 1), SkyStartAt(x, z + 1)));
                     for (int y = startY; y < neighborMax; y++)
                     {
-                        Queue[tail++] = (ushort)NeighborhoodGrid.Index(x, y, z);
+                        Queue[tail++] = Layout.Index(x, y, z);
                     }
                 }
             }
 
+            int lastIndex = boxSize - 1;
             int head = 0;
             while (head < tail)
             {
@@ -99,30 +114,30 @@ namespace reromanlee.BlockyMesher.Meshing
                 {
                     continue;
                 }
-                int3 position = NeighborhoodGrid.Position(cellIndex);
+                int3 position = Layout.Position(cellIndex);
                 if (position.x > 0)
                 {
-                    PropagateSky(cellIndex - NeighborhoodGrid.StepX, nextLevel, ref tail);
+                    PropagateSky(cellIndex - Layout.StepX, nextLevel, ref tail);
                 }
-                if (position.x < NeighborhoodGrid.Size - 1)
+                if (position.x < lastIndex)
                 {
-                    PropagateSky(cellIndex + NeighborhoodGrid.StepX, nextLevel, ref tail);
+                    PropagateSky(cellIndex + Layout.StepX, nextLevel, ref tail);
                 }
                 if (position.y > 0)
                 {
-                    PropagateSky(cellIndex - NeighborhoodGrid.StepY, nextLevel, ref tail);
+                    PropagateSky(cellIndex - Layout.StepY, nextLevel, ref tail);
                 }
-                if (position.y < NeighborhoodGrid.Size - 1)
+                if (position.y < lastIndex)
                 {
-                    PropagateSky(cellIndex + NeighborhoodGrid.StepY, nextLevel, ref tail);
+                    PropagateSky(cellIndex + Layout.StepY, nextLevel, ref tail);
                 }
                 if (position.z > 0)
                 {
-                    PropagateSky(cellIndex - NeighborhoodGrid.StepZ, nextLevel, ref tail);
+                    PropagateSky(cellIndex - Layout.StepZ, nextLevel, ref tail);
                 }
-                if (position.z < NeighborhoodGrid.Size - 1)
+                if (position.z < lastIndex)
                 {
-                    PropagateSky(cellIndex + NeighborhoodGrid.StepZ, nextLevel, ref tail);
+                    PropagateSky(cellIndex + Layout.StepZ, nextLevel, ref tail);
                 }
             }
         }
@@ -136,14 +151,21 @@ namespace reromanlee.BlockyMesher.Meshing
 
             emitters.Sort();
             int nextEmitterIndex = emitters.Length - 1;
+            int lastIndex = Layout.Size - 1;
             int head = 0;
             int tail = 0;
-            for (int level = MaxLevel; level > 0; level--)
+
+            for (int level = Layout.LightLevels; level > 0; level--)
             {
-                while (nextEmitterIndex >= 0 && (emitters[nextEmitterIndex] >> 24) == level)
+                while (nextEmitterIndex >= 0 && (emitters[nextEmitterIndex] >> EmitterLevelShift) == level)
                 {
                     int packedEmitter = emitters[nextEmitterIndex--];
-                    PropagateBlockLight(packedEmitter & 0xFFFF, level, (packedEmitter >> 16) & 0xFF, true, ref tail);
+                    PropagateBlockLight(
+                        packedEmitter & EmitterCellMask,
+                        level,
+                        (packedEmitter >> EmitterColorShift) & LevelMask,
+                        true,
+                        ref tail);
                 }
 
                 int levelEnd = tail;
@@ -154,32 +176,32 @@ namespace reromanlee.BlockyMesher.Meshing
                     {
                         continue;
                     }
-                    int colorIndex = BlockLight[cellIndex] >> 3;
+                    int colorIndex = BlockLight[cellIndex] >> ColorShift;
                     int nextLevel = level - 1;
-                    int3 position = NeighborhoodGrid.Position(cellIndex);
+                    int3 position = Layout.Position(cellIndex);
                     if (position.x > 0)
                     {
-                        PropagateBlockLight(cellIndex - NeighborhoodGrid.StepX, nextLevel, colorIndex, false, ref tail);
+                        PropagateBlockLight(cellIndex - Layout.StepX, nextLevel, colorIndex, false, ref tail);
                     }
-                    if (position.x < NeighborhoodGrid.Size - 1)
+                    if (position.x < lastIndex)
                     {
-                        PropagateBlockLight(cellIndex + NeighborhoodGrid.StepX, nextLevel, colorIndex, false, ref tail);
+                        PropagateBlockLight(cellIndex + Layout.StepX, nextLevel, colorIndex, false, ref tail);
                     }
                     if (position.y > 0)
                     {
-                        PropagateBlockLight(cellIndex - NeighborhoodGrid.StepY, nextLevel, colorIndex, false, ref tail);
+                        PropagateBlockLight(cellIndex - Layout.StepY, nextLevel, colorIndex, false, ref tail);
                     }
-                    if (position.y < NeighborhoodGrid.Size - 1)
+                    if (position.y < lastIndex)
                     {
-                        PropagateBlockLight(cellIndex + NeighborhoodGrid.StepY, nextLevel, colorIndex, false, ref tail);
+                        PropagateBlockLight(cellIndex + Layout.StepY, nextLevel, colorIndex, false, ref tail);
                     }
                     if (position.z > 0)
                     {
-                        PropagateBlockLight(cellIndex - NeighborhoodGrid.StepZ, nextLevel, colorIndex, false, ref tail);
+                        PropagateBlockLight(cellIndex - Layout.StepZ, nextLevel, colorIndex, false, ref tail);
                     }
-                    if (position.z < NeighborhoodGrid.Size - 1)
+                    if (position.z < lastIndex)
                     {
-                        PropagateBlockLight(cellIndex + NeighborhoodGrid.StepZ, nextLevel, colorIndex, false, ref tail);
+                        PropagateBlockLight(cellIndex + Layout.StepZ, nextLevel, colorIndex, false, ref tail);
                     }
                 }
             }
@@ -187,11 +209,12 @@ namespace reromanlee.BlockyMesher.Meshing
 
         private int SkyStartAt(int x, int z)
         {
-            if (x < 0 || z < 0 || x >= NeighborhoodGrid.Size || z >= NeighborhoodGrid.Size)
+            int boxSize = Layout.Size;
+            if (x < 0 || z < 0 || x >= boxSize || z >= boxSize)
             {
                 return 0;
             }
-            return BoxSkyStart[x + z * NeighborhoodGrid.Size];
+            return BoxSkyStart[x + z * boxSize];
         }
 
         private void PropagateSky(int cellIndex, int level, ref int tail)
@@ -203,20 +226,20 @@ namespace reromanlee.BlockyMesher.Meshing
             Sky[cellIndex] = (byte)level;
             if (AllowsLight(cellIndex))
             {
-                Queue[tail++] = (ushort)cellIndex;
+                Queue[tail++] = cellIndex;
             }
         }
 
         private void PropagateBlockLight(int cellIndex, int level, int colorIndex, bool isEmitter, ref int tail)
         {
-            if ((BlockLight[cellIndex] & 7) >= level)
+            if ((BlockLight[cellIndex] & LevelMask) >= level)
             {
                 return;
             }
-            BlockLight[cellIndex] = (byte)(level | (colorIndex << 3));
+            BlockLight[cellIndex] = (byte)((level & LevelMask) | (colorIndex << ColorShift));
             if (isEmitter || AllowsLight(cellIndex))
             {
-                Queue[tail++] = (ushort)cellIndex;
+                Queue[tail++] = cellIndex;
             }
         }
 

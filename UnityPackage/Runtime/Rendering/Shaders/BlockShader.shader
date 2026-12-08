@@ -7,6 +7,8 @@ Shader "reromanlee/BlockyMesher/Blocks"
         _OcclusionStrength ("Ambient Occlusion Strength", Range(0, 1)) = 1
         _DirectionalShading ("Directional Face Shading", Range(0, 1)) = 0
         _MinimumLight ("Minimum Light", Range(0, 1)) = 0
+        _DarkestLightColor ("Darkest Light Color", Color) = (0, 0, 0, 1)
+        _LightFalloff ("Light Falloff Curve", Range(0, 1)) = 0
         _Cutoff ("Alpha Cutoff", Range(0, 1)) = 0.5
 
         // Render states configured per pass by BlockRegistry.
@@ -31,6 +33,8 @@ Shader "reromanlee/BlockyMesher/Blocks"
             half _OcclusionStrength;
             half _DirectionalShading;
             half _MinimumLight;
+            half4 _DarkestLightColor;
+            half _LightFalloff;
             half _Cutoff;
             float4 _Occlusion_TexelSize;
         CBUFFER_END
@@ -40,8 +44,33 @@ Shader "reromanlee/BlockyMesher/Blocks"
         TEXTURE2D_ARRAY(_Occlusion);
         SAMPLER(sampler_Occlusion);
 
-        // Set globally from C# via BlockLighting.SkyColor so day/night cycles never rebuild meshes.
+        // Set globally from C# via BlockLighting so day/night and cave darkness changes never rebuild meshes.
         half4 _BlockySkyColor;
+        half4 _BlockyDarkestLightColor;
+
+        half ApplyFalloffScalar(half level)
+        {
+            half clamped = saturate(level);
+            return lerp(clamped, clamped * (2.0h - clamped), _LightFalloff);
+        }
+
+        half3 ApplyFalloffColor(half3 color)
+        {
+            half peak = max(color.r, max(color.g, color.b));
+            if (peak <= 0.0001h)
+            {
+                return (half3)0.0h;
+            }
+            half curvedPeak = ApplyFalloffScalar(peak);
+            return color * (curvedPeak / peak);
+        }
+
+        half3 ResolveDarkestLight()
+        {
+            return _BlockyDarkestLightColor.a > 0.001h
+                ? _BlockyDarkestLightColor.rgb
+                : max(_DarkestLightColor.rgb, (half3)_MinimumLight);
+        }
 
         // Packed 12-byte UNorm8x4 layout matching SectionVertex.cs.
         struct Attributes
@@ -148,10 +177,11 @@ Shader "reromanlee/BlockyMesher/Blocks"
                 output.uv = uv;
                 output.layers = round(input.face.xy * 255.0);
 
-                // Each channel takes the brighter of skylight and block light.
-                half skyLevel = (half)(input.face.z * (255.0 / 7.0));
-                half3 light = max(_BlockySkyColor.rgb * skyLevel, input.blockLight.rgb);
-                output.light = max(light, (half3)_MinimumLight) * FaceShade(faceIndex);
+                // Normalized UNorm8 sky level (0..1 across any Landscape.LightLevels) and hue-preserving falloff curve.
+                half skyLevel = ApplyFalloffScalar((half)input.face.z);
+                half3 blockLight = ApplyFalloffColor(input.blockLight.rgb);
+                half3 light = max(_BlockySkyColor.rgb * skyLevel, blockLight);
+                output.light = max(light, ResolveDarkestLight()) * FaceShade(faceIndex);
                 output.fogFactor = ComputeFogFactor(output.positionCS.z);
                 return output;
             }
@@ -248,11 +278,38 @@ Shader "reromanlee/BlockyMesher/Blocks"
             half _OcclusionStrength;
             half _DirectionalShading;
             half _MinimumLight;
+            half4 _DarkestLightColor;
+            half _LightFalloff;
             half _Cutoff;
             float4 _Occlusion_TexelSize;
 
-            // Set globally from C# via BlockLighting.SkyColor so day/night cycles never rebuild meshes.
+            // Set globally from C# via BlockLighting so day/night and cave darkness changes never rebuild meshes.
             half4 _BlockySkyColor;
+            half4 _BlockyDarkestLightColor;
+
+            half ApplyFalloffScalar(half level)
+            {
+                half clamped = saturate(level);
+                return lerp(clamped, clamped * (2.0h - clamped), _LightFalloff);
+            }
+
+            half3 ApplyFalloffColor(half3 color)
+            {
+                half peak = max(color.r, max(color.g, color.b));
+                if (peak <= 0.0001h)
+                {
+                    return (half3)0.0h;
+                }
+                half curvedPeak = ApplyFalloffScalar(peak);
+                return color * (curvedPeak / peak);
+            }
+
+            half3 ResolveDarkestLight()
+            {
+                return _BlockyDarkestLightColor.a > 0.001h
+                    ? _BlockyDarkestLightColor.rgb
+                    : max(_DarkestLightColor.rgb, (half3)_MinimumLight);
+            }
 
             // Packed 12-byte UNorm8x4 layout matching SectionVertex.cs.
             struct Attributes
@@ -336,10 +393,11 @@ Shader "reromanlee/BlockyMesher/Blocks"
                 output.uv = UnpackUV(positionOS, corner, faceIndex, isGreedy);
                 output.layers = round(input.face.xy * 255.0);
 
-                // Each channel takes the brighter of skylight and block light.
-                half skyLevel = (half)(input.face.z * (255.0 / 7.0));
-                half3 light = max(_BlockySkyColor.rgb * skyLevel, input.blockLight.rgb);
-                output.light = max(light, (half3)_MinimumLight) * FaceShade(faceIndex);
+                // Normalized UNorm8 sky level (0..1 across any Landscape.LightLevels) and hue-preserving falloff curve.
+                half skyLevel = ApplyFalloffScalar((half)input.face.z);
+                half3 blockLight = ApplyFalloffColor(input.blockLight.rgb);
+                half3 light = max(_BlockySkyColor.rgb * skyLevel, blockLight);
+                output.light = max(light, ResolveDarkestLight()) * FaceShade(faceIndex);
                 UNITY_TRANSFER_FOG(output, output.positionCS);
                 return output;
             }

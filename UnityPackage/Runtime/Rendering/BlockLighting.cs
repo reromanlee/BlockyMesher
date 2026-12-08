@@ -3,14 +3,16 @@ using UnityEngine;
 
 namespace reromanlee.BlockyMesher.Rendering
 {
-    /// <summary>Global skylight color shared by all rendered landscapes.</summary>
+    /// <summary>Global skylight and darkness floor colors shared by landscapes, 3D items, and sky clouds.</summary>
     public static class BlockLighting
     {
         private static readonly int SkyColorPropertyId = Shader.PropertyToID("_BlockySkyColor");
+        private static readonly int DarkestLightColorPropertyId = Shader.PropertyToID("_BlockyDarkestLightColor");
         private static Color _skyColor = Color.white;
+        private static Color _darkestLightColor = Color.clear;
 
         /// <summary>
-        /// Full skylight color applied in the block shader without rebuilding meshes.
+        /// Full skylight color applied in shaders without rebuilding meshes.
         /// </summary>
         public static Color SkyColor
         {
@@ -20,6 +22,27 @@ namespace reromanlee.BlockyMesher.Rendering
                 _skyColor = value;
                 Apply();
             }
+        }
+
+        /// <summary>
+        /// Optional global darkest ambient floor color for unlit caves (alpha > 0 overrides per-registry darkestLightColor;
+        /// Color.clear defers back to each BlockRegistry's Inspector darkestLightColor).
+        /// </summary>
+        public static Color DarkestLightColor
+        {
+            get => _darkestLightColor;
+            set
+            {
+                _darkestLightColor = value;
+                Apply();
+            }
+        }
+
+        /// <summary>Clears the global darkest-light override so each BlockRegistry uses its own Inspector color.</summary>
+        public static void ResetDarkestLightColor()
+        {
+            _darkestLightColor = Color.clear;
+            Apply();
         }
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
@@ -39,6 +62,7 @@ namespace reromanlee.BlockyMesher.Rendering
         internal static void Reset()
         {
             _skyColor = Color.white;
+            _darkestLightColor = Color.clear;
             Apply();
         }
 
@@ -47,6 +71,7 @@ namespace reromanlee.BlockyMesher.Rendering
             if (UnityObjectLifecycle.IsGraphicsDeviceAvailable)
             {
                 Shader.SetGlobalColor(SkyColorPropertyId, _skyColor);
+                Shader.SetGlobalColor(DarkestLightColorPropertyId, _darkestLightColor);
             }
         }
     }

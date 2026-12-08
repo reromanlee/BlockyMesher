@@ -6,8 +6,25 @@ This guide covers block registry setup, standalone and streamed landscapes, worl
 
 1. Pack uniform block tiles (for example `16 x 16`) into one grid PNG (`256 x 256` for `256` layers).
 2. In Texture Import Settings, set `Texture Shape` to `2D Array`, configure `Columns` and `Rows`, set `Filter Mode` to `Point`, and set `Wrap Mode` to `Repeat` (required by greedy meshing UV tiling).
-3. Create `BlockDefinition` assets (`Assets > Create > BlockyMesher > Block Definition`) with permanent IDs in `1..65535` (`0` is air), per-face texture indices, `renderPass`, `allowsLight`, `emissionLevel`, `lightColor`, `isCollidable`, and `hidesSameNeighborFaces`.
-4. Create a `BlockRegistry` asset (`Assets > Create > BlockyMesher > Block Registry`), assign `textures`, and list all `BlockDefinition` assets. Tune `OcclusionStrength`, `DirectionalShading`, `MinimumLight`, and `AlphaCutoff` directly on `BlockRegistry` (calling `ApplyMaterialSettings()` after runtime edits) or inspect cached pass materials via `GetMaterial(RenderPass)`.
+3. Create `BlockDefinition` assets (`Assets > Create > BlockyMesher > Block Definition`) with permanent IDs in `1..65535` (`0` is air), per-face texture indices, `renderPass`, `allowsLight`, `emissionLevel` (`0..15`), `lightColor`, `isCollidable`, and `hidesSameNeighborFaces`.
+4. Create a `BlockRegistry` asset (`Assets > Create > BlockyMesher > Block Registry`), assign `textures`, and list all `BlockDefinition` assets. Tune `OcclusionStrength`, `DirectionalShading`, `MinimumLight`, `DarkestLightColor`, `LightFalloff`, and `AlphaCutoff` directly on `BlockRegistry` (calling `ApplyMaterialSettings()` after runtime edits) or inspect cached pass materials via `GetMaterial(RenderPass)`.
+
+### Lighting range, darkest cave color, and falloff
+
+1. Light propagation steps (`Landscape.LightLevels`): set `1..15` (`7` default) per `Landscape` to trade section build time (`0.502 ms` at `7` vs `0.916 ms` at `11` vs `1.207 ms` at `15`, single-threaded Burst) for smoother cave and emitter reach with `0` extra GPU vertex bytes.
+2. Darkest light color (`BlockRegistry.DarkestLightColor` and `BlockLighting.DarkestLightColor`): set a near-zero tint such as `(0.04, 0.05, 0.07, 1)` on `BlockRegistry` in the Inspector so unlit caves stay faintly legible, or override every terrain, item, and cloud globally at runtime via `BlockLighting.DarkestLightColor` (for night vision, deep caves, or biome mood) with `0` mesh rebuilds. Call `BlockLighting.ResetDarkestLightColor()` to hand control back to each `BlockRegistry`.
+3. Light falloff curve (`BlockRegistry.LightFalloff`): blend from `0` (strict linear) toward `1` (quadratic ease-out `x * (2 - x)`) so dim light steps stay readable further into caves without blacking out abruptly.
+
+```csharp
+using reromanlee.BlockyMesher.Rendering;
+using UnityEngine;
+
+// Global cave darkness override (synced across terrain, items, and clouds, 0 rebuilds)
+BlockLighting.DarkestLightColor = new Color(0.05f, 0.07f, 0.11f, 1f);
+
+// Revert to each BlockRegistry's Inspector darkestLightColor
+BlockLighting.ResetDarkestLightColor();
+```
 
 ### Standalone landscapes, streaming, and gameplay events
 
@@ -229,16 +246,16 @@ Import `Infinite Terrain`, `Raft`, and `Item Showcase` from `Package Manager > B
 
 | Type | Namespace | Responsibility |
 | --- | --- | --- |
-| `Landscape` | `reromanlee.BlockyMesher` | Storage ownership, edits (`GetBlock`, `SetBlock`, `Fill`, `Place`, `Export`, `Clear`, `BatchEdits`), `BlockChanged`, `AreaChanged`, `TryGetSurfaceY`, filtered `Raycast`, `ShowCrack`/`HideCrack`, `GetMetrics` |
+| `Landscape` | `reromanlee.BlockyMesher` | Storage ownership, `LightLevels` (`1..15`), edits (`GetBlock`, `SetBlock`, `Fill`, `Place`, `Export`, `Clear`, `BatchEdits`), `BlockChanged`, `AreaChanged`, `TryGetSurfaceY`, filtered `Raycast`, `ShowCrack`/`HideCrack`, `GetMetrics` |
 | `LandscapeStreamer` | `reromanlee.BlockyMesher` | Endless streaming (`FocusPoints`, `ViewRadiusColumns`, `PhysicsRadiusColumns`, `ColumnLoaded`, `ColumnUnloading`, `SaveEdits`, `LoadEdits`, `ClearEdits`) |
 | `BlockyItem` | `reromanlee.BlockyMesher` | Instanced 3D extruded pixel item component (`Sprite`, `Texture`, `PrebakedMesh`, `TintColor`, `BlockLightColor`, `SkyLightLevel`, `DirectionalShading`) |
 | `CloudLayer` | `reromanlee.BlockyMesher` | Infinite animated sky cloud layer (`RenderMode`, `AltitudeMeters`, `CellSizeMeters`, `ThicknessMeters`, `ViewRadiusCells`, `DriftSpeedMetersPerSecond`, `Step`, `SetPatternMask`) |
 | `ItemMeshBuilder`, `ItemMeshWorkspace` | `Items` | Burst greedy 3D item extrusion (`Build`, `BuildInto`, `0 B` steady-state workspace) |
 | `CloudPatternMask`, `CloudMeshWorkspace` | `Clouds` | Seamless periodic cloud mask and `0 B` Burst sliding-window cloud mesher |
-| `BlockDefinition`, `BlockRegistry` | `Contracts`, `Blocks` | Block metadata assets, texture/occlusion/crack arrays, validation, shader controls (`OcclusionStrength`, `DirectionalShading`, `MinimumLight`, `AlphaCutoff`, `GetMaterial`) |
+| `BlockDefinition`, `BlockRegistry` | `Contracts`, `Blocks` | Block metadata assets (`emissionLevel` `0..15`), texture/occlusion/crack arrays, validation, shader controls (`OcclusionStrength`, `DirectionalShading`, `MinimumLight`, `DarkestLightColor`, `LightFalloff`, `AlphaCutoff`, `GetMaterial`) |
 | `BlockPattern` | `Storage` | Bit-packed 3D block asset (`Create`, `GetBlock`, `CopyTo`, `GetBlocks`) |
 | `TerrainGenerator`, `GenerationStep`, `NoiseTerrainStep` | `Generation` | Deterministic Burst column generation chain |
-| `BlockLighting` | `Rendering` | Global `SkyColor` shared across terrain, 3D items, and sky clouds |
+| `BlockLighting` | `Rendering` | Global `SkyColor` and `DarkestLightColor` (`ResetDarkestLightColor`) shared across terrain, 3D items, and sky clouds |
 | `LandscapeMetricsOverlay`, `LandscapeMetrics` | Root, `Contracts` | Runtime on-screen metrics readout and snapshot struct |
 
 Detailed about internals and meshing architecture - see [ARCHITECTURE.md](ARCHITECTURE.md). Detailed about automated testing and release workflows - see [CI.md](CI.md).

@@ -28,7 +28,8 @@ namespace reromanlee.BlockyMesher.Tests
         public void SectionVertexAndBuildMemoryMeetCompactBudgets()
         {
             Assert.AreEqual(12, SectionVertex.Size);
-            Assert.Less(SectionBuild.MemoryBytes, 240_000, "direct 64 KB neighborhood eliminates 216 KB staging copy");
+            Assert.Less(SectionBuild.MemoryBytesFor(LightJob.DefaultMaxLevel), 305_000, "direct neighborhood build buffer stays compact at default 7 light levels");
+            Assert.Greater(SectionBuild.MemoryBytesFor(LightJob.MaxSupportedLevel), SectionBuild.MemoryBytesFor(LightJob.DefaultMaxLevel));
         }
 
         [Test]
@@ -76,7 +77,7 @@ namespace reromanlee.BlockyMesher.Tests
             Assert.AreEqual(1, greedyTopFaces.Count, "flat uniform-light unoccluded floor merges into 1 quad");
             Assert.IsTrue(greedyTopFaces[0][0].IsGreedy);
             Assert.AreEqual(0, greedyTopFaces[0][0].Occlusion);
-            Assert.AreEqual(LightJob.MaxLevel, greedyTopFaces[0][0].Sky);
+            Assert.AreEqual(255, greedyTopFaces[0][0].Sky);
 
             // Tight bounds wrap only the 1-block-tall slab instead of the full 16^3 section.
             Assert.AreEqual(1f, _world.Build.ComputedBounds.size.y, 1e-4f);

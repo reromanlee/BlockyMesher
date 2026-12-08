@@ -22,7 +22,7 @@ MonoBehaviour:
     back: 11
   renderPass: 0
   allowsLight: 0
-  emissionLevel: 7
+  emissionLevel: 11
   lightColor: {r: 0.3, g: 0.5, b: 1, a: 1}
   isCollidable: 1
   hidesSameNeighborFaces: 0

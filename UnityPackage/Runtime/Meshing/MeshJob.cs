@@ -20,6 +20,7 @@ namespace reromanlee.BlockyMesher.Meshing
     {
         private static readonly ProfilerMarker Marker = new ProfilerMarker("BlockyMesher.Mesh");
 
+        public NeighborhoodLayout Layout;
         [ReadOnly] public NativeArray<ushort> Blocks;
         [ReadOnly] public NativeArray<byte> Flags;
         [ReadOnly] public NativeArray<byte> Sky;
@@ -176,15 +177,15 @@ namespace reromanlee.BlockyMesher.Meshing
                 frame.U.y < 0 ? SectionGrid.Size - 1 : 0,
                 frame.U.z < 0 ? SectionGrid.Size - 1 : 0);
 
-            int stepNormal = NeighborhoodGrid.Offset(frame.Normal);
-            int stepSlice = NeighborhoodGrid.Offset(sliceAxis);
-            int stepU = NeighborhoodGrid.Offset(frame.U);
-            int stepV = NeighborhoodGrid.Offset(frame.V);
+            int stepNormal = Layout.Offset(frame.Normal);
+            int stepSlice = Layout.Offset(sliceAxis);
+            int stepU = Layout.Offset(frame.U);
+            int stepV = Layout.Offset(frame.V);
 
-            int baseCell = NeighborhoodGrid.Index(
-                baseOrigin.x + NeighborhoodGrid.BorderBlocks,
-                baseOrigin.y + NeighborhoodGrid.BorderBlocks,
-                baseOrigin.z + NeighborhoodGrid.BorderBlocks);
+            int baseCell = Layout.Index(
+                baseOrigin.x + Layout.BorderBlocks,
+                baseOrigin.y + Layout.BorderBlocks,
+                baseOrigin.z + Layout.BorderBlocks);
 
             int descriptorCount = BlockDescriptors.Length;
 
@@ -263,10 +264,10 @@ namespace reromanlee.BlockyMesher.Meshing
                         int brightness3 = sky3 + level3;
                         byte split = (byte)(math.abs(brightness0 - brightness2) > math.abs(brightness1 - brightness3) ? 1 : 0);
 
-                        SectionVertex v0 = MakeVertex(corner0, 0, faceIndex, false, light0, layer, occlusion, (byte)sky0);
-                        SectionVertex v1 = MakeVertex(corner1, 1, faceIndex, false, light1, layer, occlusion, (byte)sky1);
-                        SectionVertex v2 = MakeVertex(corner2, 2, faceIndex, false, light2, layer, occlusion, (byte)sky2);
-                        SectionVertex v3 = MakeVertex(corner3, 3, faceIndex, false, light3, layer, occlusion, (byte)sky3);
+                        SectionVertex v0 = MakeVertex(corner0, 0, faceIndex, false, light0, layer, occlusion, NormalizeSky(sky0));
+                        SectionVertex v1 = MakeVertex(corner1, 1, faceIndex, false, light1, layer, occlusion, NormalizeSky(sky1));
+                        SectionVertex v2 = MakeVertex(corner2, 2, faceIndex, false, light2, layer, occlusion, NormalizeSky(sky2));
+                        SectionVertex v3 = MakeVertex(corner3, 3, faceIndex, false, light3, layer, occlusion, NormalizeSky(sky3));
 
                         AppendQuad(
                             pass,
@@ -323,7 +324,8 @@ namespace reromanlee.BlockyMesher.Meshing
 
                         int pass = (int)((key >> 1) & 3UL);
                         byte layer = (byte)((key >> 3) & 0xFFUL);
-                        byte sky = (byte)((key >> 11) & 7UL);
+                        int sky = (int)((key >> 11) & 0xFUL);
+                        byte normalizedSky = NormalizeSky(sky);
                         Color32 blockLight = new Color32(
                             (byte)((key >> 16) & 0xFFUL),
                             (byte)((key >> 24) & 0xFFUL),
@@ -336,10 +338,10 @@ namespace reromanlee.BlockyMesher.Meshing
                         int3 corner3 = corner0 + width * frame.U;
                         ExpandBounds(corner0, corner2, ref boundsMin, ref boundsMax);
 
-                        SectionVertex v0 = MakeVertex(corner0, 0, faceIndex, true, blockLight, layer, 0, sky);
-                        SectionVertex v1 = MakeVertex(corner1, 1, faceIndex, true, blockLight, layer, 0, sky);
-                        SectionVertex v2 = MakeVertex(corner2, 2, faceIndex, true, blockLight, layer, 0, sky);
-                        SectionVertex v3 = MakeVertex(corner3, 3, faceIndex, true, blockLight, layer, 0, sky);
+                        SectionVertex v0 = MakeVertex(corner0, 0, faceIndex, true, blockLight, layer, 0, normalizedSky);
+                        SectionVertex v1 = MakeVertex(corner1, 1, faceIndex, true, blockLight, layer, 0, normalizedSky);
+                        SectionVertex v2 = MakeVertex(corner2, 2, faceIndex, true, blockLight, layer, 0, normalizedSky);
+                        SectionVertex v3 = MakeVertex(corner3, 3, faceIndex, true, blockLight, layer, 0, normalizedSky);
 
                         AppendQuad(
                             pass,
@@ -411,10 +413,11 @@ namespace reromanlee.BlockyMesher.Meshing
 
             if (count > 0)
             {
-                uint reciprocal = FixedPointReciprocal20(count);
-                int r = (int)(((uint)(colors.x * level) * reciprocal) >> 20);
-                int g = (int)(((uint)(colors.y * level) * reciprocal) >> 20);
-                int b = (int)(((uint)(colors.z * level) * reciprocal) >> 20);
+                int denominator = count * Layout.LightLevels;
+                int halfDenominator = denominator >> 1;
+                int r = math.min(255, (colors.x * level + halfDenominator) / denominator);
+                int g = math.min(255, (colors.y * level + halfDenominator) / denominator);
+                int b = math.min(255, (colors.z * level + halfDenominator) / denominator);
                 blockLight = new Color32((byte)r, (byte)g, (byte)b, 255);
             }
             else
@@ -427,7 +430,7 @@ namespace reromanlee.BlockyMesher.Meshing
         {
             sky = math.max(sky, Sky[cell]);
             int packedLight = BlockLight[cell];
-            int candidateLevel = packedLight & 7;
+            int candidateLevel = packedLight & LightJob.LevelMask;
             if (candidateLevel == 0 || candidateLevel < level)
             {
                 return;
@@ -438,10 +441,16 @@ namespace reromanlee.BlockyMesher.Meshing
                 colors = 0;
                 count = 0;
             }
-            int paletteIndex = math.min(packedLight >> 3, LightPalette.Length - 1);
+            int paletteIndex = math.min(packedLight >> LightJob.ColorShift, LightPalette.Length - 1);
             Color32 color = LightPalette[paletteIndex];
             colors += new int3(color.r, color.g, color.b);
             count++;
+        }
+
+        private byte NormalizeSky(int sky)
+        {
+            int maxLevel = Layout.LightLevels;
+            return (byte)math.min(255, (sky * 255 + (maxLevel >> 1)) / maxLevel);
         }
 
         private byte ComputeOcclusionCase(int frontCell, int stepU, int stepV)
@@ -595,17 +604,5 @@ namespace reromanlee.BlockyMesher.Meshing
                 quadCursor++;
             }
         }
-
-        /// <summary>Bit-exact ceil(2^20 / (count * 7)) for count in 1..7 and numerator in 0..12495.</summary>
-        private static uint FixedPointReciprocal20(int count) => count switch
-        {
-            1 => 149797u,
-            2 => 74899u,
-            3 => 49933u,
-            4 => 37450u,
-            5 => 29960u,
-            6 => 24967u,
-            _ => 21400u,
-        };
     }
 }

@@ -10,6 +10,7 @@ namespace reromanlee.BlockyMesher.Contracts
     public class BlockDefinition : ScriptableObject
     {
         public const int MaxId = ushort.MaxValue;
+        public const int MaxEmissionLevel = 15;
 
         [Tooltip("Stable block ID persisted in edits and patterns (1..65535; 0 is reserved for air).")]
         [Min(1)] public int id = 1;
@@ -23,8 +24,8 @@ namespace reromanlee.BlockyMesher.Contracts
         [Tooltip("Whether light propagates through this block. Ignored when renderPass is Opaque.")]
         public bool allowsLight;
 
-        [Tooltip("Emitted block light level (0 = none, 7 = maximum).")]
-        [Range(0, 7)] public int emissionLevel;
+        [Tooltip("Emitted block light level (0 = none, up to Landscape.LightLevels, max 15).")]
+        [Range(0, MaxEmissionLevel)] public int emissionLevel;
 
         [Tooltip("Emitted light color; up to 16 distinct colors per BlockRegistry.")]
         public Color lightColor = Color.white;
@@ -38,7 +39,7 @@ namespace reromanlee.BlockyMesher.Contracts
         protected virtual void OnValidate()
         {
             id = Mathf.Clamp(id, 1, MaxId);
-            emissionLevel = Mathf.Clamp(emissionLevel, 0, 7);
+            emissionLevel = Mathf.Clamp(emissionLevel, 0, MaxEmissionLevel);
         }
     }
 }

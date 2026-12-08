@@ -43,8 +43,9 @@ Shader "reromanlee/BlockyMesher/Item"
         TEXTURE2D(_MainTex);
         SAMPLER(sampler_MainTex);
 
-        // Shared global skylight set by BlockLighting.SkyColor; read directly for zero cross-branch coupling.
+        // Shared global lighting set by BlockLighting; read directly for zero cross-branch coupling.
         half4 _BlockySkyColor;
+        half4 _BlockyDarkestLightColor;
 
         half ComputeFaceShade(float3 normalOS)
         {
@@ -111,8 +112,9 @@ Shader "reromanlee/BlockyMesher/Item"
                 #endif
 
                 half3 skyColor = _BlockySkyColor.a > 0.001h ? _BlockySkyColor.rgb : half3(1.0h, 1.0h, 1.0h);
+                half3 floorColor = _BlockyDarkestLightColor.a > 0.001h ? _BlockyDarkestLightColor.rgb : (half3)_MinimumLight;
                 half3 light = max(skyColor * skyLevel, blockLight.rgb);
-                output.light = max(light, (half3)_MinimumLight) * ComputeFaceShade(input.normalOS);
+                output.light = max(light, floorColor) * ComputeFaceShade(input.normalOS);
                 output.tint = tint;
                 output.fogFactor = ComputeFogFactor(output.positionCS.z);
                 return output;
@@ -188,6 +190,7 @@ Shader "reromanlee/BlockyMesher/Item"
             half _DirectionalShading;
             half _MinimumLight;
             half4 _BlockySkyColor;
+            half4 _BlockyDarkestLightColor;
 
             UNITY_INSTANCING_BUFFER_START(Props)
                 UNITY_DEFINE_INSTANCED_PROP(half4, _BaseColor)
@@ -241,8 +244,9 @@ Shader "reromanlee/BlockyMesher/Item"
                 half skyLevel = UNITY_ACCESS_INSTANCED_PROP(Props, _SkyLightLevel);
 
                 half3 skyColor = _BlockySkyColor.a > 0.001h ? _BlockySkyColor.rgb : half3(1.0h, 1.0h, 1.0h);
+                half3 floorColor = _BlockyDarkestLightColor.a > 0.001h ? _BlockyDarkestLightColor.rgb : (half3)_MinimumLight;
                 half3 light = max(skyColor * skyLevel, blockLight.rgb);
-                output.light = max(light, (half3)_MinimumLight) * ComputeFaceShade(input.normalOS);
+                output.light = max(light, floorColor) * ComputeFaceShade(input.normalOS);
                 output.tint = tint;
                 UNITY_TRANSFER_FOG(output, output.positionCS);
                 return output;

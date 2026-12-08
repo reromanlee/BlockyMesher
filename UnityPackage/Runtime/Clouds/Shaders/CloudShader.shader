@@ -35,8 +35,9 @@ Shader "reromanlee/BlockyMesher/Clouds"
             float4 _CloudFadeParams;
         CBUFFER_END
 
-        // Shared global skylight set by BlockLighting.SkyColor; read directly for zero cross-branch coupling.
+        // Shared global lighting set by BlockLighting; read directly for zero cross-branch coupling.
         half4 _BlockySkyColor;
+        half4 _BlockyDarkestLightColor;
 
         half ComputeHorizonFade(float2 worldXZ)
         {
@@ -125,7 +126,8 @@ Shader "reromanlee/BlockyMesher/Clouds"
                 output.worldXZ = positionWS.xz;
 
                 half3 skyColor = _BlockySkyColor.a > 0.001h ? _BlockySkyColor.rgb : half3(1.0h, 1.0h, 1.0h);
-                half3 light = max(skyColor, (half3)_MinimumLight);
+                half3 floorColor = _BlockyDarkestLightColor.a > 0.001h ? _BlockyDarkestLightColor.rgb : (half3)_MinimumLight;
+                half3 light = max(skyColor, floorColor);
                 half faceShade = lerp(1.0h, input.color.r, _DirectionalShading);
                 output.litColor = _CloudColor.rgb * light * faceShade;
                 return output;
@@ -224,6 +226,7 @@ Shader "reromanlee/BlockyMesher/Clouds"
             half _MinimumLight;
             float4 _CloudFadeParams;
             half4 _BlockySkyColor;
+            half4 _BlockyDarkestLightColor;
 
             struct Attributes
             {
@@ -254,7 +257,8 @@ Shader "reromanlee/BlockyMesher/Clouds"
                 output.worldXZ = positionWS.xz;
 
                 half3 skyColor = _BlockySkyColor.a > 0.001h ? _BlockySkyColor.rgb : half3(1.0h, 1.0h, 1.0h);
-                half3 light = max(skyColor, (half3)_MinimumLight);
+                half3 floorColor = _BlockyDarkestLightColor.a > 0.001h ? _BlockyDarkestLightColor.rgb : (half3)_MinimumLight;
+                half3 light = max(skyColor, floorColor);
                 half faceShade = lerp(1.0h, input.color.r, _DirectionalShading);
                 output.litColor = _CloudColor.rgb * light * faceShade;
                 return output;

@@ -29,6 +29,9 @@ namespace reromanlee.BlockyMesher
         [Tooltip("Interpolate light smoothly across face corners; disable for flat per-face light.")]
         [SerializeField] private bool hasSmoothLighting = true;
 
+        [Tooltip("Maximum light propagation levels (1..15). Default 7 uses a fast 32^3 box; 11..15 extend cave reach smoothly using a larger transient build buffer.")]
+        [SerializeField, Range(NeighborhoodGrid.MinLightLevels, NeighborhoodGrid.MaxLightLevels)] private int lightLevels = NeighborhoodGrid.DefaultLightLevels;
+
         [Tooltip("Treat blocks below y = 0 as opaque solid ground, culling bottom faces on terrain.")]
         [SerializeField] private bool isSolidBelowWorld;
 
@@ -93,6 +96,21 @@ namespace reromanlee.BlockyMesher
             set
             {
                 hasSmoothLighting = value;
+                ApplySettings(true);
+            }
+        }
+
+        public int LightLevels
+        {
+            get => lightLevels;
+            set
+            {
+                int clamped = Mathf.Clamp(value, NeighborhoodGrid.MinLightLevels, NeighborhoodGrid.MaxLightLevels);
+                if (lightLevels == clamped)
+                {
+                    return;
+                }
+                lightLevels = clamped;
                 ApplySettings(true);
             }
         }
@@ -221,15 +239,16 @@ namespace reromanlee.BlockyMesher
                 return false;
             }
 
+            int lightBorder = Mathf.Clamp(lightLevels, NeighborhoodGrid.MinLightLevels, NeighborhoodGrid.MaxLightLevels) + 1;
             _scheduler.MarkDirty(block - 2, block + 2, _batchDepth == 0);
-            _scheduler.MarkDirty(block - NeighborhoodGrid.BorderBlocks, block + NeighborhoodGrid.BorderBlocks, false);
+            _scheduler.MarkDirty(block - lightBorder, block + lightBorder, false);
             if (edit.PreviousSkyStartY != edit.CurrentSkyStartY)
             {
-                int lowY = math.min(edit.PreviousSkyStartY, edit.CurrentSkyStartY) - NeighborhoodGrid.BorderBlocks;
-                int highY = math.max(edit.PreviousSkyStartY, edit.CurrentSkyStartY) + NeighborhoodGrid.BorderBlocks;
+                int lowY = math.min(edit.PreviousSkyStartY, edit.CurrentSkyStartY) - lightBorder;
+                int highY = math.max(edit.PreviousSkyStartY, edit.CurrentSkyStartY) + lightBorder;
                 _scheduler.MarkDirty(
-                    new int3(block.x - NeighborhoodGrid.BorderBlocks, lowY, block.z - NeighborhoodGrid.BorderBlocks),
-                    new int3(block.x + NeighborhoodGrid.BorderBlocks, highY, block.z + NeighborhoodGrid.BorderBlocks),
+                    new int3(block.x - lightBorder, lowY, block.z - lightBorder),
+                    new int3(block.x + lightBorder, highY, block.z + lightBorder),
                     false);
             }
             BlockChanged?.Invoke(blockPosition, blockId);
@@ -551,6 +570,7 @@ namespace reromanlee.BlockyMesher
 #if UNITY_EDITOR
         private void OnValidate()
         {
+            lightLevels = Mathf.Clamp(lightLevels, NeighborhoodGrid.MinLightLevels, NeighborhoodGrid.MaxLightLevels);
             if (!isActiveAndEnabled)
             {
                 return;
@@ -630,6 +650,7 @@ namespace reromanlee.BlockyMesher
                 HasSmoothLighting = hasSmoothLighting,
                 IsSolidBelowWorld = isSolidBelowWorld,
                 IsGreedyMeshingEnabled = isGreedyMeshingEnabled,
+                LightLevels = Mathf.Clamp(lightLevels, NeighborhoodGrid.MinLightLevels, NeighborhoodGrid.MaxLightLevels),
             };
             _scheduler.Colliders = colliderMode;
             _scheduler.BudgetMilliseconds = frameBudgetMilliseconds;
@@ -644,11 +665,12 @@ namespace reromanlee.BlockyMesher
 
         private void MarkAreaDirty(int3 minBlock, int3 maxBlock)
         {
+            int lightBorder = Mathf.Clamp(lightLevels, NeighborhoodGrid.MinLightLevels, NeighborhoodGrid.MaxLightLevels) + 1;
             bool isSmallArea = math.all(maxBlock - minBlock <= SectionGrid.Size);
             _scheduler.MarkDirty(minBlock - 2, maxBlock + 1, isSmallArea && _batchDepth == 0);
             _scheduler.MarkDirty(
-                new int3(minBlock.x - NeighborhoodGrid.BorderBlocks, 0, minBlock.z - NeighborhoodGrid.BorderBlocks),
-                maxBlock - 1 + NeighborhoodGrid.BorderBlocks,
+                new int3(minBlock.x - lightBorder, 0, minBlock.z - lightBorder),
+                maxBlock - 1 + lightBorder,
                 false);
         }
 

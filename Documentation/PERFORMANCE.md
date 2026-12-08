@@ -4,7 +4,7 @@ All figures below were measured in Unity `6000.5.11f1` on Windows 11 with `19` J
 
 ### Section build throughput and greedy reduction
 
-Each section build runs `BlockStorage.CopyNeighborhood` (`64 KB`), Burst `LightJob`, Burst `MeshJob`, and GPU upload (`Mesh.ApplyAndDisposeWritableMeshData` + `UploadMeshData(true)`). Per-build native working memory (`SectionBuild.MemoryBytes`) is `230,428` bytes (`225 KB`, down `49.5%` from `456,300` bytes in `1.0.0`).
+Each section build runs `BlockStorage.CopyNeighborhood` (`64 KB` at default `7` light levels), Burst `LightJob`, Burst `MeshJob`, and GPU upload (`Mesh.ApplyAndDisposeWritableMeshData` + `UploadMeshData(true)`). Per-build native working memory (`SectionBuild.MemoryBytesFor(7)`) is `295,964` bytes (`289.0 KB`, `int` queue supporting up to `15` light levels).
 
 | Section scenario | Greedy vertices | Non-greedy vertices | Burst 1-thread (ms) | Burst 19 workers (ms) | Without Burst (ms) |
 | --- | --- | --- | --- | --- | --- |
@@ -14,7 +14,20 @@ Each section build runs `BlockStorage.CopyNeighborhood` (`64 KB`), Burst `LightJ
 | Checkerboard (worst case) | `49,152` | `49,152` | `1.717` | `0.615` | `4.78` |
 
 1. On flat interior rooms (`Colored lamps`), lossless hybrid greedy meshing cuts vertex count by `97.3%` (`56` vs `2,096` vertices) with identical smooth lighting and ambient occlusion.
-2. Direct `64 KB` neighborhood slicing eliminates the intermediate `GatherJob` and `216 KB` staging array across all scenarios.
+2. Direct neighborhood slicing eliminates the intermediate `GatherJob` and `216 KB` staging array across all scenarios.
+
+### Configurable light levels scaling (`LightLevelScaling`)
+
+Measured on the `Caves` section (`CopyNeighborhood + LightJob + MeshJob + GPU upload`) as `Landscape.LightLevels` scales from `7` (default `32^3` box) to `15` (Minecraft-equivalent `48^3` box):
+
+| Light levels | Box size | Native buffer (KB) | Burst 1-thread (ms) | Burst 19 workers (ms) |
+| --- | --- | --- | --- | --- |
+| `7` (default) | `32^3` | `289.0` | `0.502` | `0.107` |
+| `11` | `40^3` | `564.1` | `0.916` | `0.173` |
+| `15` (max) | `48^3` | `974.3` | `1.207` | `0.241` |
+
+1. `SectionVertex` stays `12` bytes regardless of `LightLevels` (skylight is normalized into `UNorm8`), so GPU mesh VRAM, vertex count, and draw-call cost remain `0%` higher at `11` or `15` light levels.
+2. `BlockRegistry.DarkestLightColor`, `BlockLighting.DarkestLightColor`, and `BlockRegistry.LightFalloff` execute purely as branchless ALU instructions in the shader with `0` extra mesh rebuilds and `0` CPU cost.
 
 ### 3D extruded item meshing (`ItemMeshWorkspace`)
 
@@ -75,5 +88,5 @@ Endless hills without caves, `256` blocks tall, view radius `8` columns (`293` l
 ### Reproducing benchmarks
 
 1. Add `com.reromanlee.blockymesher` to `testables` in `Packages/manifest.json` (already configured in `UnityProject/Packages/manifest.json`).
-2. Run the `[Category("Benchmark")]` tests in Unity Test Runner (`Benchmarks.SectionBuilds`, `Benchmarks.ColumnGeneration`, `Benchmarks.MemoryAtViewRadius8`, `Benchmarks.ItemBuilds`, `Benchmarks.CloudBuilds` in EditMode, and `FrameBenchmarks.StreamingFrameCost` in PlayMode).
+2. Run the `[Category("Benchmark")]` tests in Unity Test Runner (`Benchmarks.SectionBuilds`, `Benchmarks.LightLevelScaling`, `Benchmarks.ColumnGeneration`, `Benchmarks.MemoryAtViewRadius8`, `Benchmarks.ItemBuilds`, `Benchmarks.CloudBuilds` in EditMode, and `FrameBenchmarks.StreamingFrameCost` in PlayMode).
 3. Attach `LandscapeMetricsOverlay` in player builds (including WebGL and Android) to inspect live FPS, main-thread milliseconds, section/column throughput, draw calls, and per-pool memory.

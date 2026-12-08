@@ -8,7 +8,7 @@ Data-oriented voxel engine for Unity 2022.3 LTS through Unity 6+, built on Jobs 
 
 Attach `Landscape` to any `GameObject` for moving block structures such as rafts and vehicles, add `LandscapeStreamer` for endless procedural terrain, drop `BlockyItem` onto objects for greedy-extruded 3D pixel items, and add `CloudLayer` for infinite cell-snapped volumetric sky clouds. Generation, lighting, meshing, colliders, items, and clouds execute in Burst jobs on worker threads or inside a main-thread frame budget on single-threaded WebGL.
 
-Version `3.0.0` adds Burst greedy 3D item meshing (`1 x 1 x 1/N`, `0` alpha-clip overdraw, Editor mesh baker), animated volumetric and flat sky clouds (`0 B` GC drift, two-pass depth prepass with zero double-blending), gameplay world events and `BlockRegistry` shader controls, immediate `SectionPresenter.Hide()` VRAM release, automatic section compaction, stationary scan skipping, explicit mip-`0` GLES3/WebGL2 AO sampling, and Android `ARM64` IL2CPP verification.
+Version `3.1.0` adds configurable `Landscape.LightLevels` (`1..15`, default `7`) with `0` extra GPU vertex bytes, custom cave darkness (`BlockRegistry.DarkestLightColor` and global `BlockLighting.DarkestLightColor`), and smooth `BlockRegistry.LightFalloff` (`0..1`), building on `3.0.0`'s Burst greedy 3D items, animated volumetric sky clouds, gameplay events, immediate VRAM release, auto-compacting storage, and verified WebGL2 and Android `ARM64` support.
 
 ### Features
 
@@ -16,8 +16,8 @@ Version `3.0.0` adds Burst greedy 3D item meshing (`1 x 1 x 1/N`, `0` alpha-clip
 2. Lossless hybrid greedy meshing inside `12`-byte vertices with `64 KB` neighborhood copy.
 3. Burst greedy-merged 3D extruded item meshes (`16x16`, `32x32`, `64x64`, sprites) and Editor baker.
 4. Animated infinite volumetric and flat sky clouds with two-pass depth prepass and radial horizon fade.
-5. Smooth skylight, `16`-color block light, and `256`-tile mip-`0` prebaked ambient occlusion.
-6. Dual URP and Built-in RP shaders (`#pragma target 3.5`) synced via global `_BlockySkyColor`.
+5. Configurable `1..15` light levels, `16`-color block light, custom darkest cave color, smooth falloff, and `256`-tile mip-`0` AO.
+6. Dual URP and Built-in RP shaders (`#pragma target 3.5`) synced via global `_BlockySkyColor` and `_BlockyDarkestLightColor`.
 7. Budgeted WebGL2 and Android `ARM64` execution with `0 B` steady-state managed allocations.
 8. CRC-32 framed binary edit persistence, auto-compacting storage, and immediate VRAM release.
 9. Merged mesh and box colliders with collidable-only raycast filtering.
@@ -28,7 +28,7 @@ Detailed about features - see [FEATURES.md](Documentation/FEATURES.md). Detailed
 
 ### Performance
 
-Measured in Unity `6000.5.11f1` (`19` worker threads): section builds finish in `0.073..0.615 ms` parallel (`0.345..1.717 ms` single-threaded Burst) using `225 KB` of native work memory, cutting flat room vertices by `97.3%` (`56` vs `2,096`). Endless hills at view radius `8` (`293` columns, `309` draw calls, `181.8k` triangles) stream in `96 ms` and hold `4.12 MB` of blocks plus `5.20 MB` of GPU-only meshes (`0 B` CPU copy).
+Measured in Unity `6000.5.11f1` (`19` worker threads): section builds finish in `0.073..0.615 ms` parallel (`0.345..1.717 ms` single-threaded Burst) using `289.0 KB` of native work memory at default `7` light levels (`0.173 ms` parallel / `0.916 ms` 1-thread at `11` levels; `0.241 ms` / `1.207 ms` at `15` levels), cutting flat room vertices by `97.3%` (`56` vs `2,096`). Endless hills at view radius `8` (`293` columns, `309` draw calls, `181.8k` triangles) stream in `96 ms` and hold `4.12 MB` of blocks plus `5.20 MB` of GPU-only meshes (`0 B` CPU copy).
 
 3D extruded items build in `0.006 ms` (`16x16`, `81.2%` fewer vertices than naive cubes), `0.016 ms` (`32x32`, `88.0%` fewer), and `0.048 ms` (`64x64`, `93.5%` fewer) with `0 B` steady-state workspace allocation. Sky clouds translate smoothly every frame (`0 B` GC, `0` remeshes on `99%` of frames) and rebuild on cell crossings in `0.030..0.096 ms` (`Volumetric`, `312..968` tris) or `0.012..0.033 ms` (`Flat`, `60..200` tris).
 
@@ -71,6 +71,7 @@ if (landscape.Raycast(ray, 8f, out BlockHit hit, includeNonCollidable: false))
 }
 
 BlockLighting.SkyColor = new Color(0.14f, 0.16f, 0.30f);
+BlockLighting.DarkestLightColor = new Color(0.04f, 0.05f, 0.07f, 1f);
 ```
 
 Extrude 2D pixel art into `1 x 1 x (1 / max(W, H))` opaque 3D items via `BlockyItem` or `ItemMeshBuilder`, and add `CloudLayer` for infinite animated volumetric sky clouds:

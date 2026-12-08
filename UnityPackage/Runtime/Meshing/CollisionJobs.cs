@@ -26,6 +26,7 @@ namespace reromanlee.BlockyMesher.Meshing
     {
         private static readonly ProfilerMarker Marker = new ProfilerMarker("BlockyMesher.CollisionMesh");
 
+        public NeighborhoodLayout Layout;
         [ReadOnly] public NativeArray<byte> Flags;
         public Mesh.MeshData Output;
 
@@ -99,15 +100,15 @@ namespace reromanlee.BlockyMesher.Meshing
                 frame.U.y < 0 ? SectionGrid.Size - 1 : 0,
                 frame.U.z < 0 ? SectionGrid.Size - 1 : 0);
 
-            int stepNormal = NeighborhoodGrid.Offset(frame.Normal);
-            int stepSlice = NeighborhoodGrid.Offset(sliceAxis);
-            int stepU = NeighborhoodGrid.Offset(frame.U);
-            int stepV = NeighborhoodGrid.Offset(frame.V);
+            int stepNormal = Layout.Offset(frame.Normal);
+            int stepSlice = Layout.Offset(sliceAxis);
+            int stepU = Layout.Offset(frame.U);
+            int stepV = Layout.Offset(frame.V);
 
-            int baseCell = NeighborhoodGrid.Index(
-                baseOrigin.x + NeighborhoodGrid.BorderBlocks,
-                baseOrigin.y + NeighborhoodGrid.BorderBlocks,
-                baseOrigin.z + NeighborhoodGrid.BorderBlocks);
+            int baseCell = Layout.Index(
+                baseOrigin.x + Layout.BorderBlocks,
+                baseOrigin.y + Layout.BorderBlocks,
+                baseOrigin.z + Layout.BorderBlocks);
 
             for (int slice = 0; slice < SectionGrid.Size; slice++)
             {
@@ -187,6 +188,7 @@ namespace reromanlee.BlockyMesher.Meshing
     {
         private static readonly ProfilerMarker Marker = new ProfilerMarker("BlockyMesher.BoxColliders");
 
+        public NeighborhoodLayout Layout;
         [ReadOnly] public NativeArray<byte> Flags;
         public NativeList<BoxRange> Boxes;
 
@@ -245,10 +247,10 @@ namespace reromanlee.BlockyMesher.Meshing
             {
                 return false;
             }
-            int cell = NeighborhoodGrid.Index(
-                x + NeighborhoodGrid.BorderBlocks,
-                y + NeighborhoodGrid.BorderBlocks,
-                z + NeighborhoodGrid.BorderBlocks);
+            int cell = Layout.Index(
+                x + Layout.BorderBlocks,
+                y + Layout.BorderBlocks,
+                z + Layout.BorderBlocks);
             return (Flags[cell] & (byte)BlockFlags.IsCollidable) != 0;
         }
 
