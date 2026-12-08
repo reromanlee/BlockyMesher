@@ -1,7 +1,7 @@
 ### BlockyMesher Update 3.0.0 Plan
 
-- Status: In Progress (8/18 tasks complete | Next: D1)
-- Total Estimate: 10h 30m (Remaining: 6h 40m)
+- Status: In Progress (12/18 tasks complete | Next: F1)
+- Total Estimate: 10h 30m (Remaining: 3h 55m)
 - Execution Mode: Parallel waves via Coordinator (`B2` and `B3` write-disjoint after `B1`; Slices 1, 2, and 3 execute sequentially along PR boundaries)
 - Delivery: 3 PRs (`refactor: voxel core api` -> `A, B, C`; `feature: 3d item meshes` -> `D, E`; `feature: 3d sky clouds` -> `F, G, H`)
 - Goal: Overhaul `BlockyMesher` into a `3.0.0` production-ready Unity Package Manager (`UPM`) package for Minecraft-like cubic worlds launching on `WebGL` and scaling to `Android` (`ARM64`), delivering strict AgentClarity compliance, `3.0.0` core API and WebGL/Android hardening, Burst greedy-merged 3D extruded item meshes (`#4`), and infinite cell-snapped Burst volumetric sky clouds (`#5`) verified across Unity `2022.3.62f3` and `6000.5.11f1`.
@@ -90,19 +90,19 @@
 
 ### D. 3D Extruded Item Meshing Module and Editor Baker (Depends on: C2 | Est: 2h 00m)
 
-- [ ] D1. Implement `Runtime/Items/` Burst greedy pixel-extrusion mesher and `ItemShader` (Depends on: C2 | Tier: Top | Effort: Maximum | Est: 1h 00m)
+- [x] D1. Implement `Runtime/Items/` Burst greedy pixel-extrusion mesher and `ItemShader` (Depends on: C2 | Tier: Top | Effort: Maximum | Est: 1h 00m)
   - Context: Solves Issue `#4` with crisp Minecraft-style `1 x 1 x (1 / max(W, H))` opaque extruded geometry using Burst greedy rectangle merging for front/back faces and continuous texel-center side strips (`0` alpha-clip overdraw on WebGL/Android).
   - Scope & Entry: `Scope: UnityPackage/Runtime/Items/ and Contracts/`, `Entry: UnityPackage/Runtime/Contracts/ItemBuildSettings.cs` (new), `UnityPackage/Runtime/Items/ItemMeshJob.cs` (new), `UnityPackage/Runtime/Items/ItemMeshBuilder.cs` (new), `UnityPackage/Runtime/Items/Shaders/ItemShader.shader` (new)
   - Action: Author `ItemBuildSettings` in `Contracts/`; implement `ItemVertex` (`32 B`: `Position`, `Normal`, `Uv`), Burst `ItemMeshJob` (alpha-threshold binary mask, greedy front/back opaque rectangle merging, 4-direction perimeter strip merging with exact center-texel perpendicular UVs, clockwise outward winding, `UInt16`/`UInt32` indices, tight `Bounds`), `ItemMeshWorkspace` (`IDisposable` persistent native scratch buffers for `0 B` steady-state rebuilds), and static `ItemMeshBuilder` (`Build(Texture2D, ...)`, `Build(Sprite, ...)`, `Build(ReadOnlySpan<Color32>, int width, int height, ...)` with explicit validation on non-readable or zero-dimension inputs); author dual-RP `ItemShader.shader` (`reromanlee/BlockyMesher/Item`, `#pragma target 3.5`, URP SRP-Batcher + `DepthOnly` and Built-in RP fallback, `GPU Instancing`, directional face shading, `_BlockySkyColor * _SkyLightLevel` + `_BlockLightColor`, opaque `ZWrite On`).
   - Verify: `clean_text.py check UnityPackage/Runtime/Items UnityPackage/Runtime/Contracts/ItemBuildSettings.cs` exits `0`, `0` horizontal sibling imports exist in `Runtime/Items/`, and `unity_package.py fix . --write` creates clean `.meta` GUIDs.
 
-- [ ] D2. Implement `BlockyItem` root component and Editor `ItemMeshBaker` (Depends on: D1 | Tier: Middle | Effort: High | Est: 30m)
+- [x] D2. Implement `BlockyItem` root component and Editor `ItemMeshBaker` (Depends on: D1 | Tier: Middle | Effort: High | Est: 30m)
   - Context: Gives gameplay code a drop-in instancing-friendly `BlockyItem` component for dropped/held items plus an Editor baker to prebake item `Mesh` `.asset` files with zero runtime mesh-generation cost.
   - Scope & Entry: `Scope: UnityPackage/Runtime/ root and Editor/`, `Entry: UnityPackage/Runtime/BlockyItem.cs` (new), `UnityPackage/Editor/ItemMeshBaker.cs` (new), `UnityPackage/Runtime/link.xml`
   - Action: Implement `BlockyItem` (`[ExecuteAlways]`, `AddComponentMenu("BlockyMesher/Blocky Item")`) wiring `ItemMeshWorkspace`, `ItemShader`, shared material cache per texture (reset on `SubsystemRegistration` and Editor load), `MaterialPropertyBlock` (`TintColor`, `BlockLightColor`, `SkyLightLevel`, `DirectionalShading`), headless `GraphicsDeviceType.Null` guards, `BlockLighting.Apply()`, and idempotent `OnDisable` disposal; implement `Editor/ItemMeshBaker.cs` (`Assets > Create > BlockyMesher > Bake 3D Item Mesh`) baking readable `Mesh` assets from selected `Texture2D`/`Sprite` assets; register `BlockyItem` in `Runtime/link.xml`.
   - Verify: `unity_package.py check --require-package` exits `0` and `BlockyItem` creates `0` GPU resources in headless mode with `0` leaked meshes/materials on destroy.
 
-- [ ] D3. Add comprehensive Item EditMode and PlayMode tests (Depends on: D2 | Tier: Middle | Effort: High | Est: 30m)
+- [x] D3. Add comprehensive Item EditMode and PlayMode tests (Depends on: D2 | Tier: Middle | Effort: High | Est: 30m)
   - Context: Proves geometric accuracy across `16x16`, `32x32`, `64x64`, non-square, hollow, empty, and atlas-sprite textures, greedy quad reduction, outward winding, and `0 B` steady-state workspace allocation.
   - Scope & Entry: `Scope: UnityPackage/Tests/`, `Entry: UnityPackage/Tests/Editor/ItemTests.cs` (new), `UnityPackage/Tests/Runtime/ItemPlayModeTests.cs` (new)
   - Action: Add tests covering: exact `1 x 1 x (1/16)`, `1 x 1 x (1/32)`, and `1 x 1 x (1/64)` bounds; non-square aspect preservation vs stretch; `>= 60%` greedy quad reduction vs naive per-pixel cubes; outward clockwise triangle winding on all `6` face normals; hollow ring interior side walls; Sprite sub-rect UV bounds; empty/transparent texture (`0` vertices, no throw) and single-pixel sprite (`24` vertices); non-readable texture error handling; `ItemMeshWorkspace` `0 B` managed allocation after warmup; `BlockyItem` PlayMode rebuild/lifecycle/headless safety; and `ItemMeshBaker` output validation.
@@ -110,7 +110,7 @@
 
 ### E. ItemShowcase Sample and Slice 2 Verification (Depends on: D3 | Est: 45m)
 
-- [ ] E1. Create `Samples~/ItemShowcase` and verify Slice 2 on dual Unity (Depends on: D3 | Tier: Middle | Effort: High | Est: 45m)
+- [x] E1. Create `Samples~/ItemShowcase` and verify Slice 2 on dual Unity (Depends on: D3 | Tier: Middle | Effort: High | Est: 45m)
   - Context: Ships an interactive showcase scene proving `16x16` and `32x32` pixel-art 3D extruded items, sprite-atlas cropping, instanced cave/day-night lighting, and dual input support across Unity `2022.3.62f3` and `6000.5.11f1`.
   - Scope & Entry: `Scope: UnityPackage/Samples~/ItemShowcase and build harness`, `Entry: UnityPackage/Samples~/ItemShowcase/ItemShowcase.unity` (new), `UnityPackage/Samples~/ItemShowcase/Scripts/ItemShowcaseController.cs` (new), `UnityPackage/package.json`, `UnityProject/Assets/Editor/PlayerBuild.cs`
   - Action: Author crisp procedural `16x16` and `32x32` pixel-art item textures (pickaxe, sword, torch, gem) + sprite sheet in `Samples~/ItemShowcase/Textures/` (`FilterMode.Point`, `isReadable: true`), `reromanlee.BlockyMesher.Samples.ItemShowcase.asmdef` (with `BLOCKY_MESHER_INPUT_SYSTEM` `versionDefines`), `ItemShowcaseController.cs` (turntable, resolution/lighting toggle, dual input), and `ItemShowcase.unity`; register `ItemShowcase` in `UnityPackage/package.json` `"samples"` and `PlayerBuild.cs`; generate `.meta` GUIDs via `unity_package.py fix . --write`; run full EditMode and PlayMode suites on `2022.3.62f3` and `6000.5.11f1`.
