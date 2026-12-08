@@ -12,7 +12,6 @@ using Unity.Jobs.LowLevel.Unsafe;
 using Unity.Mathematics;
 using Unity.Profiling;
 using UnityEngine;
-using UnityEngine.Serialization;
 
 namespace reromanlee.BlockyMesher
 {
@@ -83,11 +82,9 @@ namespace reromanlee.BlockyMesher
         [SerializeField] private List<Transform> focusPoints = new List<Transform>();
 
         [Tooltip("Rendered view distance in 16-block columns.")]
-        [FormerlySerializedAs("viewRadius")]
         [SerializeField, Range(1, 32)] private int viewRadiusColumns = 8;
 
         [Tooltip("Collider distance in 16-block columns around focus points.")]
-        [FormerlySerializedAs("physicsRadius")]
         [SerializeField, Range(0, 16)] private int physicsRadiusColumns = 2;
 
         [Tooltip("Maximum concurrent column generation jobs (0 = automatic based on Job System workers).")]
@@ -106,6 +103,7 @@ namespace reromanlee.BlockyMesher
         private readonly HashSet<int2> _candidateSet = new HashSet<int2>();
         private readonly List<int2> _farColumns = new List<int2>();
         private readonly List<float3> _focusPositions = new List<float3>();
+        private readonly List<float3> _previousFocusPositions = new List<float3>();
         private readonly List<int2> _focusColumns = new List<int2>();
         private readonly List<int2> _previousFocusColumns = new List<int2>();
         private readonly ThroughputMeter _loadRate = new ThroughputMeter();
@@ -119,9 +117,20 @@ namespace reromanlee.BlockyMesher
         private float2 _lookDirection = new float2(0f, 1f);
         private bool _isAttached;
         private bool _needsCandidateScan = true;
+        private bool _needsRangeRefresh = true;
         private int _lastScannedViewRadius = -1;
+        private int _lastRangeViewRadius = -1;
+        private int _lastRangePhysicsRadius = -1;
+        private ColliderMode _lastColliderMode = (ColliderMode)(-1);
+        private int _lastTopologyRevision = -1;
         private long _columnsLoaded;
         private float _idleSinceSeconds = -1f;
+
+        /// <summary>Raised after a streamed column finishes generation and edit replay into storage.</summary>
+        public event Action<Vector2Int> ColumnLoaded;
+
+        /// <summary>Raised right before a streamed column is removed from storage so listeners can read blocks or despawn entities.</summary>
+        public event Action<Vector2Int> ColumnUnloading;
 
         public TerrainGenerator Generator
         {
@@ -142,13 +151,18 @@ namespace reromanlee.BlockyMesher
             {
                 viewRadiusColumns = Mathf.Clamp(value, 1, 32);
                 _needsCandidateScan = true;
+                _needsRangeRefresh = true;
             }
         }
 
         public int PhysicsRadiusColumns
         {
             get => physicsRadiusColumns;
-            set => physicsRadiusColumns = Mathf.Clamp(value, 0, 16);
+            set
+            {
+                physicsRadiusColumns = Mathf.Clamp(value, 0, 16);
+                _needsRangeRefresh = true;
+            }
         }
 
         public int MaxConcurrentGenerations
@@ -233,7 +247,8 @@ namespace reromanlee.BlockyMesher
 
         bool ISectionBuildPolicy.ShouldBuildColliders(int2 columnPosition)
         {
-            return ColumnDistance(columnPosition) <= physicsRadiusColumns;
+            float maxBlocks = physicsRadiusColumns * SectionGrid.Size;
+            return ColumnDistanceSquaredBlocks(columnPosition) <= maxBlocks * maxBlocks;
         }
 
         void IMetricsContributor.ContributeMetrics(ref LandscapeMetrics metrics)
@@ -287,6 +302,7 @@ namespace reromanlee.BlockyMesher
             _landscape.RegisterMetricsContributor(this);
             _landscape.SetBuildPolicy(this);
             _needsCandidateScan = true;
+            _needsRangeRefresh = true;
             _isAttached = true;
         }
 
@@ -309,6 +325,8 @@ namespace reromanlee.BlockyMesher
             _viewColumns.Clear();
             _physicsColumns.Clear();
             _previousFocusColumns.Clear();
+            _previousFocusPositions.Clear();
+            _lastTopologyRevision = -1;
             _candidateCount = 0;
             _cachedMainCamera = null;
 
@@ -331,26 +349,52 @@ namespace reromanlee.BlockyMesher
             using ProfilerMarker.AutoScope scope = TickMarker.Auto();
             _landscape.SetBuildPolicy(this);
 
-            bool didFocusColumnsChange = UpdateFocusPoints();
+            bool didFocusColumnsChange = UpdateFocusPoints(out bool didFocusPositionChange);
             _landscape.FocusOverride = _focusPositions[0];
 
             FinishGenerations(false);
-            UnloadFarColumns();
-            UpdateViewColumns();
+
+            bool needsRangeUpdate = _needsRangeRefresh
+                || didFocusPositionChange
+                || _lastTopologyRevision != _landscape.Storage.ColumnTopologyRevision
+                || _lastRangeViewRadius != viewRadiusColumns
+                || _lastRangePhysicsRadius != physicsRadiusColumns
+                || _lastColliderMode != _landscape.ColliderMode;
+
+            if (needsRangeUpdate)
+            {
+                UnloadFarColumns();
+                UpdateViewColumns();
+            }
+
             StartGenerations(didFocusColumnsChange);
-            UpdatePhysicsColumns();
+
+            if (needsRangeUpdate || _lastTopologyRevision != _landscape.Storage.ColumnTopologyRevision)
+            {
+                UpdateViewColumns();
+                UpdatePhysicsColumns();
+                _lastTopologyRevision = _landscape.Storage.ColumnTopologyRevision;
+                _lastRangeViewRadius = viewRadiusColumns;
+                _lastRangePhysicsRadius = physicsRadiusColumns;
+                _lastColliderMode = _landscape.ColliderMode;
+                _needsRangeRefresh = false;
+            }
+
             TrimWhenIdle();
         }
 
         internal void LoadEverything()
         {
             _needsCandidateScan = true;
+            _needsRangeRefresh = true;
             do
             {
                 Tick();
                 FinishGenerations(true);
             }
             while (_candidateCount > 0 || _running.Count > 0);
+            _needsRangeRefresh = true;
+            Tick();
             _landscape.CompleteRebuilds();
         }
 
@@ -374,7 +418,7 @@ namespace reromanlee.BlockyMesher
             }
         }
 
-        private bool UpdateFocusPoints()
+        private bool UpdateFocusPoints(out bool didFocusPositionChange)
         {
             _focusPositions.Clear();
             _focusColumns.Clear();
@@ -422,6 +466,27 @@ namespace reromanlee.BlockyMesher
                 : Vector3.forward;
             _lookDirection = math.normalizesafe(new float2(forward.x, forward.z));
 
+            didFocusPositionChange = _focusPositions.Count != _previousFocusPositions.Count;
+            if (!didFocusPositionChange)
+            {
+                for (int index = 0; index < _focusPositions.Count; index++)
+                {
+                    if (math.distancesq(_focusPositions[index].xz, _previousFocusPositions[index].xz) > 1e-4f)
+                    {
+                        didFocusPositionChange = true;
+                        break;
+                    }
+                }
+            }
+            if (didFocusPositionChange)
+            {
+                _previousFocusPositions.Clear();
+                for (int index = 0; index < _focusPositions.Count; index++)
+                {
+                    _previousFocusPositions.Add(_focusPositions[index]);
+                }
+            }
+
             bool didChange = _focusColumns.Count != _previousFocusColumns.Count;
             if (!didChange)
             {
@@ -445,7 +510,7 @@ namespace reromanlee.BlockyMesher
             return didChange;
         }
 
-        private float ColumnDistance(int2 columnPosition)
+        private float ColumnDistanceSquaredBlocks(int2 columnPosition)
         {
             float2 center = ((float2)columnPosition + 0.5f) * SectionGrid.Size;
             float nearestDistanceSquared = float.MaxValue;
@@ -457,17 +522,25 @@ namespace reromanlee.BlockyMesher
                     nearestDistanceSquared = distanceSquared;
                 }
             }
-            return math.sqrt(nearestDistanceSquared) / SectionGrid.Size;
+            return nearestDistanceSquared;
+        }
+
+        private float ColumnDistance(int2 columnPosition)
+        {
+            return math.sqrt(ColumnDistanceSquaredBlocks(columnPosition)) / SectionGrid.Size;
         }
 
         private void UpdateViewColumns()
         {
             _nextViewColumns.Clear();
-            float hysteresisRadius = viewRadiusColumns + 0.5f;
+            float viewRadiusBlocks = viewRadiusColumns * SectionGrid.Size;
+            float viewRadiusSquared = viewRadiusBlocks * viewRadiusBlocks;
+            float hysteresisBlocks = (viewRadiusColumns + 0.5f) * SectionGrid.Size;
+            float hysteresisSquared = hysteresisBlocks * hysteresisBlocks;
             foreach (BlockColumn column in _landscape.Storage.Columns)
             {
-                float distance = ColumnDistance(column.Position);
-                if (distance <= viewRadiusColumns || (distance <= hysteresisRadius && _viewColumns.Contains(column.Position)))
+                float distanceSquared = ColumnDistanceSquaredBlocks(column.Position);
+                if (distanceSquared <= viewRadiusSquared || (distanceSquared <= hysteresisSquared && _viewColumns.Contains(column.Position)))
                 {
                     _nextViewColumns.Add(column.Position);
                 }
@@ -510,7 +583,8 @@ namespace reromanlee.BlockyMesher
             _lastScannedViewRadius = viewRadiusColumns;
 
             int extent = (int)math.ceil(LoadReachColumns) + 1;
-            float loadReach = LoadReachColumns;
+            float loadReachBlocks = LoadReachColumns * SectionGrid.Size;
+            float loadReachSquared = loadReachBlocks * loadReachBlocks;
             for (int focusIndex = 0; focusIndex < _focusPositions.Count; focusIndex++)
             {
                 int2 centerColumn = _focusColumns[focusIndex];
@@ -519,7 +593,7 @@ namespace reromanlee.BlockyMesher
                     for (int dx = -extent; dx <= extent; dx++)
                     {
                         int2 column = centerColumn + new int2(dx, dz);
-                        if (ColumnDistance(column) <= loadReach
+                        if (ColumnDistanceSquaredBlocks(column) <= loadReachSquared
                             && !storage.TryGetColumn(column, out _)
                             && !_generating.Contains(column)
                             && _candidateSet.Add(column))
@@ -621,7 +695,8 @@ namespace reromanlee.BlockyMesher
 
         private void FinishGenerations(bool shouldWait)
         {
-            float unloadReach = UnloadReachColumns;
+            float unloadReachBlocks = UnloadReachColumns * SectionGrid.Size;
+            float unloadReachSquared = unloadReachBlocks * unloadReachBlocks;
             for (int index = 0; index < _running.Count; index++)
             {
                 ColumnGeneration generation = _running[index];
@@ -633,7 +708,7 @@ namespace reromanlee.BlockyMesher
                 _running.RemoveAt(index--);
                 _generating.Remove(generation.ColumnPosition);
 
-                if (generation.TargetStorage == _landscape.Storage && ColumnDistance(generation.ColumnPosition) <= unloadReach)
+                if (generation.TargetStorage == _landscape.Storage && ColumnDistanceSquaredBlocks(generation.ColumnPosition) <= unloadReachSquared)
                 {
                     LoadColumn(generation);
                 }
@@ -657,16 +732,18 @@ namespace reromanlee.BlockyMesher
                 new int3(position.x - 1, 0, position.y - 1) * SectionGrid.Size,
                 new int3((position.x + 2) * SectionGrid.Size - 1, _landscape.HeightBlocks - 1, (position.y + 2) * SectionGrid.Size - 1),
                 false);
+            ColumnLoaded?.Invoke(new Vector2Int(position.x, position.y));
         }
 
         private void UnloadFarColumns()
         {
             BlockStorage storage = _landscape.Storage;
-            float unloadReach = UnloadReachColumns;
+            float unloadReachBlocks = UnloadReachColumns * SectionGrid.Size;
+            float unloadReachSquared = unloadReachBlocks * unloadReachBlocks;
             _farColumns.Clear();
             foreach (BlockColumn column in storage.Columns)
             {
-                if (ColumnDistance(column.Position) > unloadReach)
+                if (ColumnDistanceSquaredBlocks(column.Position) > unloadReachSquared)
                 {
                     _farColumns.Add(column.Position);
                 }
@@ -693,6 +770,7 @@ namespace reromanlee.BlockyMesher
                 UnloadColumn(_farColumns[index], shouldKeepEdits);
             }
             _needsCandidateScan = true;
+            _needsRangeRefresh = true;
         }
 
         private void UnloadColumn(int2 columnPosition, bool shouldKeepEdits)
@@ -702,6 +780,7 @@ namespace reromanlee.BlockyMesher
             {
                 return;
             }
+            ColumnUnloading?.Invoke(new Vector2Int(columnPosition.x, columnPosition.y));
             if (shouldKeepEdits)
             {
                 _editJournal.Unloading(storage, column);
@@ -721,6 +800,8 @@ namespace reromanlee.BlockyMesher
             }
             _nextPhysicsColumns.Clear();
             int reach = physicsRadiusColumns + 1;
+            float physicsRadiusBlocks = physicsRadiusColumns * SectionGrid.Size;
+            float physicsRadiusSquared = physicsRadiusBlocks * physicsRadiusBlocks;
             for (int focusIndex = 0; focusIndex < _focusPositions.Count; focusIndex++)
             {
                 int2 centerColumn = _focusColumns[focusIndex];
@@ -729,7 +810,7 @@ namespace reromanlee.BlockyMesher
                     for (int dx = -reach; dx <= reach; dx++)
                     {
                         int2 column = centerColumn + new int2(dx, dz);
-                        if (ColumnDistance(column) <= physicsRadiusColumns && _landscape.Storage.TryGetColumn(column, out _))
+                        if (ColumnDistanceSquaredBlocks(column) <= physicsRadiusSquared && _landscape.Storage.TryGetColumn(column, out _))
                         {
                             _nextPhysicsColumns.Add(column);
                         }
@@ -765,13 +846,15 @@ namespace reromanlee.BlockyMesher
                 false);
         }
 
-        private void OnBlockChanged(int3 blockPosition, ushort blockId)
+        private void OnBlockChanged(Vector3Int blockPosition, ushort blockId)
         {
-            _editJournal.RecordBlock(blockPosition, blockId);
+            _editJournal.RecordBlock(new int3(blockPosition.x, blockPosition.y, blockPosition.z), blockId);
         }
 
-        private void OnAreaChanged(int3 minBlock, int3 maxBlock)
+        private void OnAreaChanged(BoundsInt area)
         {
+            int3 minBlock = new int3(area.min.x, area.min.y, area.min.z);
+            int3 maxBlock = new int3(area.max.x, area.max.y, area.max.z);
             int3 firstSection = minBlock >> 4;
             int3 lastSection = (maxBlock - 1) >> 4;
             firstSection.y = math.max(firstSection.y, 0);

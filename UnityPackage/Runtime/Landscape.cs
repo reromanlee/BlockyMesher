@@ -9,7 +9,6 @@ using reromanlee.BlockyMesher.Storage;
 using Unity.Collections;
 using Unity.Mathematics;
 using UnityEngine;
-using UnityEngine.Serialization;
 
 namespace reromanlee.BlockyMesher
 {
@@ -28,22 +27,18 @@ namespace reromanlee.BlockyMesher
         [SerializeField, Range(1, 64)] private int sectionsPerColumn = 16;
 
         [Tooltip("Interpolate light smoothly across face corners; disable for flat per-face light.")]
-        [FormerlySerializedAs("smoothLighting")]
         [SerializeField] private bool hasSmoothLighting = true;
 
         [Tooltip("Treat blocks below y = 0 as opaque solid ground, culling bottom faces on terrain.")]
-        [FormerlySerializedAs("solidBelowWorld")]
         [SerializeField] private bool isSolidBelowWorld;
 
         [Tooltip("Merge unoccluded, uniformly lit coplanar faces into greedy quads (requires Repeat block textures).")]
         [SerializeField] private bool isGreedyMeshingEnabled = true;
 
         [Tooltip("Collider strategy: Mesh for static terrain, Boxes for dynamic Rigidbody objects.")]
-        [FormerlySerializedAs("colliders")]
         [SerializeField] private ColliderMode colliderMode;
 
         [Tooltip("Main-thread milliseconds per frame allocated to non-urgent builds and streaming.")]
-        [FormerlySerializedAs("frameBudgetMs")]
         [SerializeField, Min(0.5f)] private float frameBudgetMilliseconds = 4f;
 
         [Tooltip("Maximum concurrent section builds (0 = automatic based on Job System workers).")]
@@ -163,8 +158,12 @@ namespace reromanlee.BlockyMesher
         internal bool CreatesColumns = true;
         internal float3? FocusOverride;
 
-        internal event Action<int3, ushort> BlockChanged;
-        internal event Action<int3, int3> AreaChanged;
+        /// <summary>Raised after a single block edit changes storage at the given block coordinate.</summary>
+        public event Action<Vector3Int, ushort> BlockChanged;
+
+        /// <summary>Raised after a bulk Fill or Place mutation alters blocks inside the given bounds.</summary>
+        public event Action<BoundsInt> AreaChanged;
+
         internal event Action ShuttingDown;
 
         internal void RegisterMetricsContributor(IMetricsContributor contributor)
@@ -191,6 +190,17 @@ namespace reromanlee.BlockyMesher
         public ushort GetBlock(Vector3Int blockPosition)
         {
             return _storage != null ? _storage.GetBlock(ToInt3(blockPosition)) : (ushort)0;
+        }
+
+        /// <summary>Finds the highest non-air block Y at (worldX, worldZ) in loaded columns.</summary>
+        public bool TryGetSurfaceY(int worldX, int worldZ, out int surfaceY)
+        {
+            if (_storage == null)
+            {
+                surfaceY = 0;
+                return false;
+            }
+            return _storage.TryGetSurfaceY(worldX, worldZ, out surfaceY);
         }
 
         public bool SetBlock(Vector3Int blockPosition, BlockDefinition block)
@@ -222,7 +232,7 @@ namespace reromanlee.BlockyMesher
                     new int3(block.x + NeighborhoodGrid.BorderBlocks, highY, block.z + NeighborhoodGrid.BorderBlocks),
                     false);
             }
-            BlockChanged?.Invoke(block, blockId);
+            BlockChanged?.Invoke(blockPosition, blockId);
             RebuildIfEditing();
             return true;
         }
@@ -242,7 +252,7 @@ namespace reromanlee.BlockyMesher
             int3 max = ToInt3(area.max);
             _storage.Fill(min, max, blockId, CreatesColumns);
             MarkAreaDirty(min, max);
-            AreaChanged?.Invoke(min, max);
+            AreaChanged?.Invoke(area);
             RebuildIfEditing();
         }
 
@@ -256,7 +266,7 @@ namespace reromanlee.BlockyMesher
             int3 max = min + ToInt3(sourcePattern.Size);
             _storage.PlaceBlocks(sourcePattern, min, shouldIncludeAir, CreatesColumns);
             MarkAreaDirty(min, max);
-            AreaChanged?.Invoke(min, max);
+            AreaChanged?.Invoke(new BoundsInt(origin, sourcePattern.Size));
             RebuildIfEditing();
         }
 
@@ -397,7 +407,7 @@ namespace reromanlee.BlockyMesher
         }
 
         /// <summary>Grid-space Amanatides and Woo DDA raycast caching the active BlockColumn across steps.</summary>
-        public bool Raycast(Ray ray, float maxDistanceMeters, out BlockHit hit)
+        public bool Raycast(Ray ray, float maxDistanceMeters, out BlockHit hit, bool includeNonCollidable = true)
         {
             hit = default;
             if (_storage == null || maxDistanceMeters <= 0f)
@@ -441,17 +451,21 @@ namespace reromanlee.BlockyMesher
                     if (cachedColumn != null)
                     {
                         ushort blockId = cachedColumn.Sections[block.y >> 4][SectionGrid.Index(block.x & 15, block.y & 15, block.z & 15)];
-                        if (blockId != 0 && _table[blockId].HasFlag(BlockFlags.IsVisible))
+                        if (blockId != 0)
                         {
-                            hit = new BlockHit
+                            BlockDescriptor descriptor = _table[blockId];
+                            if (descriptor.HasFlag(BlockFlags.IsVisible) && (includeNonCollidable || descriptor.HasFlag(BlockFlags.IsCollidable)))
                             {
-                                BlockPosition = block,
-                                FaceNormal = faceNormal,
-                                BlockId = blockId,
-                                WorldPoint = transform.TransformPoint(origin + direction * traveled),
-                                DistanceMeters = traveled * maxDistanceMeters / segmentLength,
-                            };
-                            return true;
+                                hit = new BlockHit
+                                {
+                                    BlockPosition = block,
+                                    FaceNormal = faceNormal,
+                                    BlockId = blockId,
+                                    WorldPoint = transform.TransformPoint(origin + direction * traveled),
+                                    DistanceMeters = traveled * maxDistanceMeters / segmentLength,
+                                };
+                                return true;
+                            }
                         }
                     }
                 }

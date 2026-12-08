@@ -163,9 +163,9 @@ Shader "reromanlee/BlockyMesher/Blocks"
                 half occlusion = 1.0h;
                 if (input.layers.y > 0.5)
                 {
-                    // Inset by half a texel so tile edge texels align with face edges.
+                    // Inset by half a texel and sample explicit mip 0 to avoid non-uniform branch LOD hazards on GLES3/WebGL2.
                     float2 occlusionUV = input.uv * (1.0 - _Occlusion_TexelSize.xy) + 0.5 * _Occlusion_TexelSize.xy;
-                    occlusion = SAMPLE_TEXTURE2D_ARRAY(_Occlusion, sampler_Occlusion, occlusionUV, input.layers.y).r;
+                    occlusion = SAMPLE_TEXTURE2D_ARRAY_LOD(_Occlusion, sampler_Occlusion, occlusionUV, input.layers.y, 0).r;
                 }
 
                 half3 color = albedo.rgb * input.light * lerp(1.0h, occlusion, _OcclusionStrength);
@@ -348,9 +348,9 @@ Shader "reromanlee/BlockyMesher/Blocks"
                 half occlusion = 1.0h;
                 if (input.layers.y > 0.5)
                 {
-                    // Inset by half a texel so tile edge texels align with face edges.
+                    // Inset by half a texel and sample explicit mip 0 to avoid non-uniform branch LOD hazards on GLES3/WebGL2.
                     float2 occlusionUV = input.uv * (1.0 - _Occlusion_TexelSize.xy) + 0.5 * _Occlusion_TexelSize.xy;
-                    occlusion = UNITY_SAMPLE_TEX2DARRAY(_Occlusion, float3(occlusionUV, input.layers.y)).r;
+                    occlusion = UNITY_SAMPLE_TEX2DARRAY_LOD(_Occlusion, float3(occlusionUV, input.layers.y), 0).r;
                 }
 
                 half4 finalColor = half4(albedo.rgb * input.light * lerp(1.0h, occlusion, _OcclusionStrength), albedo.a);

@@ -9,7 +9,7 @@ namespace reromanlee.BlockyMesher.Editor
 {
     /// <summary>
     /// Bakes the ambient occlusion tiles: one per combination of solid blocks around a face (256 in
-    /// all, see MeshJob.OcclusionCase), laid out in a 16 x 16 grid read left to right, top to bottom,
+    /// all, see MeshJob.ComputeOcclusionCase), laid out in a 16 x 16 grid read left to right, top to bottom,
     /// which is how Unity slices a grid PNG into a 2D array. Tweak <see cref="Strength"/> and
     /// <see cref="Radius"/> and bake again, or paint over the PNG by hand.
     /// </summary>
@@ -170,7 +170,7 @@ namespace reromanlee.BlockyMesher.Editor
             settings.flipbookColumns = columns;
             settings.flipbookRows = rows;
             settings.sRGBTexture = !linear;
-            settings.mipmapEnabled = true;
+            settings.mipmapEnabled = !singleChannel;
             settings.filterMode = filter;
             settings.wrapMode = wrapMode;
             settings.wrapModeU = wrapMode;

@@ -47,9 +47,9 @@ namespace reromanlee.BlockyMesher
         private readonly BlockRegistry _registry;
         private readonly FrameBudgetClock _clock;
 
-        private readonly Dictionary<int3, SectionObject> _objects = new Dictionary<int3, SectionObject>();
-        private readonly Stack<SectionObject> _freeObjects = new Stack<SectionObject>();
-        private readonly List<SectionObject> _cookingObjects = new List<SectionObject>();
+        private readonly Dictionary<int3, SectionPresenter> _objects = new Dictionary<int3, SectionPresenter>();
+        private readonly Stack<SectionPresenter> _freeObjects = new Stack<SectionPresenter>();
+        private readonly List<SectionPresenter> _cookingObjects = new List<SectionPresenter>();
         private readonly Stack<SectionBuild> _freeBuilds = new Stack<SectionBuild>();
         private readonly List<RunningBuild> _running = new List<RunningBuild>();
 
@@ -90,7 +90,7 @@ namespace reromanlee.BlockyMesher
         public int PooledBuildCount => _freeBuilds.Count;
         public int PooledObjectCount => _freeObjects.Count;
         public long BuildsFinished { get; private set; }
-        public Dictionary<int3, SectionObject>.ValueCollection Objects => _objects.Values;
+        public Dictionary<int3, SectionPresenter>.ValueCollection Objects => _objects.Values;
 
         private static bool IsSingleThreaded => JobsUtility.JobWorkerCount == 0;
 
@@ -223,7 +223,7 @@ namespace reromanlee.BlockyMesher
                 {
                     break;
                 }
-                SectionObject target = _cookingObjects[index];
+                SectionPresenter target = _cookingObjects[index];
                 target.FinishCooking(false);
                 if (!target.IsCooking)
                 {
@@ -263,7 +263,7 @@ namespace reromanlee.BlockyMesher
 
         public void ContributeMetrics(ref LandscapeMetrics metrics)
         {
-            foreach (SectionObject target in _objects.Values)
+            foreach (SectionPresenter target in _objects.Values)
             {
                 Mesh mesh = target.Mesh;
                 if (mesh != null)
@@ -310,7 +310,7 @@ namespace reromanlee.BlockyMesher
                 _freeBuilds.Pop().Dispose();
             }
 
-            foreach (SectionObject target in _objects.Values)
+            foreach (SectionPresenter target in _objects.Values)
             {
                 target.Destroy();
             }
@@ -516,9 +516,9 @@ namespace reromanlee.BlockyMesher
                 return;
             }
 
-            if (!_objects.TryGetValue(sectionPosition, out SectionObject target))
+            if (!_objects.TryGetValue(sectionPosition, out SectionPresenter target))
             {
-                target = _freeObjects.Count > 0 ? _freeObjects.Pop() : new SectionObject(_parent);
+                target = _freeObjects.Count > 0 ? _freeObjects.Pop() : new SectionPresenter(_parent);
                 target.Show(sectionPosition);
                 _objects.Add(sectionPosition, target);
             }
@@ -541,7 +541,7 @@ namespace reromanlee.BlockyMesher
 
         private void Release(int3 sectionPosition)
         {
-            if (!_objects.Remove(sectionPosition, out SectionObject target))
+            if (!_objects.Remove(sectionPosition, out SectionPresenter target))
             {
                 return;
             }

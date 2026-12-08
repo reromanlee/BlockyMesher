@@ -14,7 +14,7 @@ namespace reromanlee.BlockyMesher.Meshing
     /// Avoids GameObject.name allocations in players, skips redundant sharedMaterials assignments,
     /// caps retained BoxColliders, and degrades cleanly on headless servers.
     /// </summary>
-    internal sealed class SectionObject
+    internal sealed class SectionPresenter
     {
         public const MeshColliderCookingOptions CookingOptions = MeshColliderCookingOptions.UseFastMidphase;
         private const int MaxRetainedBoxColliders = 32;
@@ -41,7 +41,7 @@ namespace reromanlee.BlockyMesher.Meshing
             ? _collisionMesh.vertexCount * 12L + _collisionMesh.GetIndexCount(0) * (_collisionMesh.indexFormat == IndexFormat.UInt16 ? 2L : 4L)
             : 0L;
 
-        public SectionObject(Transform parent)
+        public SectionPresenter(Transform parent)
         {
             GameObject = new GameObject("Section")
             {
@@ -107,6 +107,15 @@ namespace reromanlee.BlockyMesher.Meshing
         {
             FinishCooking(true);
             ClearColliders();
+            if (Mesh != null && !Mesh.isReadable)
+            {
+                if (_meshFilter != null)
+                {
+                    _meshFilter.sharedMesh = null;
+                }
+                UnityObjectLifecycle.Destroy(Mesh);
+                Mesh = null;
+            }
             if (GameObject != null && GameObject.activeSelf)
             {
                 GameObject.SetActive(false);
