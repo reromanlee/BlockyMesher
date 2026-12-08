@@ -121,15 +121,59 @@ namespace reromanlee.BlockyMesher.Tests
         {
             var faces = new List<SectionVertex[]>();
             SectionVertex[] vertices = Vertices;
-            for (int index = 0; index < vertices.Length; index += 4)
+            int[] indices = Indices;
+            if (indices.Length == 0)
             {
-                var face = new[] { vertices[index], vertices[index + 1], vertices[index + 2], vertices[index + 3] };
-                if (Array.TrueForAll(face, vertex => cornerPredicate(vertex)))
+                return faces;
+            }
+
+            int faceMin = int.MaxValue;
+            int faceMax = -1;
+            for (int index = 0; index + 2 < indices.Length; index += 3)
+            {
+                int a = indices[index];
+                int b = indices[index + 1];
+                int c = indices[index + 2];
+                int triMin = math.min(a, math.min(b, c));
+                int triMax = math.max(a, math.max(b, c));
+                if (faceMax >= 0 && triMin > faceMax)
                 {
-                    faces.Add(face);
+                    CollectFaceIfMatches(vertices, faceMin, faceMax, cornerPredicate, faces);
+                    faceMin = triMin;
+                    faceMax = triMax;
+                }
+                else
+                {
+                    faceMin = math.min(faceMin, triMin);
+                    faceMax = math.max(faceMax, triMax);
                 }
             }
+            if (faceMax >= 0)
+            {
+                CollectFaceIfMatches(vertices, faceMin, faceMax, cornerPredicate, faces);
+            }
             return faces;
+        }
+
+        private static void CollectFaceIfMatches(
+            SectionVertex[] vertices,
+            int faceMin,
+            int faceMax,
+            Func<SectionVertex, bool> cornerPredicate,
+            List<SectionVertex[]> faces)
+        {
+            int count = faceMax - faceMin + 1;
+            var face = new SectionVertex[count];
+            for (int offset = 0; offset < count; offset++)
+            {
+                SectionVertex vertex = vertices[faceMin + offset];
+                if (!cornerPredicate(vertex))
+                {
+                    return;
+                }
+                face[offset] = vertex;
+            }
+            faces.Add(face);
         }
 
         public void Dispose()

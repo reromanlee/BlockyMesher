@@ -8,12 +8,12 @@ Each section build runs `BlockStorage.CopyNeighborhood` (`64 KB` at default `7` 
 
 | Section scenario | Greedy vertices | Non-greedy vertices | Burst 1-thread (ms) | Burst 19 workers (ms) | Without Burst (ms) |
 | --- | --- | --- | --- | --- | --- |
-| Hills surface | `2,416` | `2,588` | `0.407` | `0.085` | `1.08` |
-| Caves | `5,064` | `5,640` | `0.524` | `0.116` | `1.25` |
-| Colored lamps | `56` | `2,096` | `0.345` | `0.073` | `0.78` |
-| Checkerboard (worst case) | `49,152` | `49,152` | `1.717` | `0.615` | `4.78` |
+| Hills surface | `2,490` | `2,588` | `0.425` | `0.098` | `0.94` |
+| Caves | `5,200` | `5,640` | `0.603` | `0.120` | `1.21` |
+| Colored lamps | `176` | `2,096` | `0.343` | `0.076` | `0.74` |
+| Checkerboard (worst case) | `49,152` | `49,152` | `2.335` | `0.599` | `5.52` |
 
-1. On flat interior rooms (`Colored lamps`), lossless hybrid greedy meshing cuts vertex count by `97.3%` (`56` vs `2,096` vertices) with identical smooth lighting and ambient occlusion.
+1. On flat interior rooms (`Colored lamps`), watertight hybrid greedy meshing cuts vertex count by `91.6%` (`176` vs `2,096` vertices) with identical smooth lighting, ambient occlusion, and zero T-junction pinhole cracks.
 2. Direct neighborhood slicing eliminates the intermediate `GatherJob` and `216 KB` staging array across all scenarios.
 
 ### Configurable light levels scaling (`LightLevelScaling`)

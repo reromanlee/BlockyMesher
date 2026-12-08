@@ -504,6 +504,154 @@ namespace reromanlee.BlockyMesher.Tests
             }
         }
 
+        [Test]
+        public void GreedyCaveFloorRendersZeroSkyLeakPinholes()
+        {
+            if (!UnityObjectLifecycle.IsGraphicsDeviceAvailable)
+            {
+                Assert.Ignore("GPU pixel readback requires a graphics device.");
+            }
+
+            var textures = new Texture2DArray(16, 16, 1, TextureFormat.RGBA32, false, false)
+            {
+                filterMode = FilterMode.Point,
+                wrapMode = TextureWrapMode.Repeat,
+            };
+            var stonePixels = new Color[256];
+            for (int index = 0; index < stonePixels.Length; index++)
+            {
+                stonePixels[index] = new Color(0.5f, 0.5f, 0.5f, 1f);
+            }
+            textures.SetPixels(stonePixels, 0);
+            textures.Apply(false, false);
+
+            BlockDefinition block = ScriptableObject.CreateInstance<BlockDefinition>();
+            block.id = 1;
+            block.textures = new FaceTextureIndices(0);
+            block.renderPass = RenderPass.Opaque;
+
+            BlockRegistry registry = ScriptableObject.CreateInstance<BlockRegistry>();
+            registry.textures = textures;
+            registry.ambientOcclusion = AssetDatabase.LoadAssetAtPath<Texture2DArray>(BlockRegistry.AmbientOcclusionTexturePath);
+            registry.cracks = AssetDatabase.LoadAssetAtPath<Texture2DArray>(BlockRegistry.CrackTexturesPath);
+            registry.blocks = new[] { block };
+            registry.DirectionalShading = 0.35f;
+            registry.OcclusionStrength = 1f;
+            registry.DarkestLightColor = new Color(0.04f, 0.05f, 0.07f, 1f);
+            registry.LightFalloff = 0.35f;
+
+            var world = new GameObject("WatertightCaveWorld");
+            bool previousFog = RenderSettings.fog;
+            Color previousSky = BlockLighting.SkyColor;
+            Color previousDarkest = BlockLighting.DarkestLightColor;
+            try
+            {
+                RenderSettings.fog = false;
+                BlockLighting.SkyColor = Color.white;
+                BlockLighting.ResetDarkestLightColor();
+
+                Landscape landscape = world.AddComponent<Landscape>();
+                landscape.Registry = registry;
+                landscape.SectionsPerColumn = 1;
+                landscape.IsSolidBelowWorld = false;
+                landscape.HasSmoothLighting = true;
+                landscape.IsGreedyMeshingEnabled = true;
+
+                // Sealed dark two-section cave with irregular stepped walls and pillars spanning the x = 16 seam.
+                landscape.Fill(new BoundsInt(0, 0, 0, 32, 10, 16), 1);
+                landscape.Fill(new BoundsInt(1, 2, 1, 30, 7, 14), 0);
+                landscape.Fill(new BoundsInt(4, 2, 1, 5, 3, 3), 1);
+                landscape.Fill(new BoundsInt(11, 2, 6, 2, 4, 2), 1);
+                landscape.Fill(new BoundsInt(15, 2, 1, 5, 2, 4), 1);
+                landscape.Fill(new BoundsInt(18, 2, 10, 6, 3, 4), 1);
+                landscape.Fill(new BoundsInt(8, 1, 10, 11, 1, 3), 0);
+                landscape.CompleteRebuilds();
+
+                Vector3[] cameraPositions =
+                {
+                    new Vector3(5.3f, 5.2f, 11.7f),
+                    new Vector3(13.7f, 4.6f, 3.4f),
+                    new Vector3(24.2f, 5.1f, 6.8f),
+                    new Vector3(9.4f, 4.1f, 5.9f),
+                };
+                Vector3[] targets =
+                {
+                    new Vector3(16.0f, 2.0f, 5.5f),
+                    new Vector3(19.5f, 2.0f, 10.5f),
+                    new Vector3(14.5f, 2.0f, 8.2f),
+                    new Vector3(17.2f, 1.5f, 11.2f),
+                };
+
+                Color brightSkyBackground = new Color(0.55f, 0.72f, 0.95f, 1f);
+                for (int view = 0; view < cameraPositions.Length; view++)
+                {
+                    Texture2D frame = CapturePerspective(cameraPositions[view], targets[view], brightSkyBackground, 256);
+                    try
+                    {
+                        Color[] pixels = frame.GetPixels();
+                        int leakedPixels = 0;
+                        for (int pixelIndex = 0; pixelIndex < pixels.Length; pixelIndex++)
+                        {
+                            Color pixel = pixels[pixelIndex];
+                            if (pixel.b > 0.25f || pixel.g > 0.25f || pixel.r > 0.25f)
+                            {
+                                leakedPixels++;
+                            }
+                        }
+                        Assert.AreEqual(0, leakedPixels, $"Camera angle {view} leaked {leakedPixels} bright sky pinhole pixels through dark cave geometry");
+                    }
+                    finally
+                    {
+                        Object.DestroyImmediate(frame);
+                    }
+                }
+            }
+            finally
+            {
+                RenderSettings.fog = previousFog;
+                BlockLighting.SkyColor = previousSky;
+                BlockLighting.DarkestLightColor = previousDarkest;
+                Object.DestroyImmediate(world);
+                Object.DestroyImmediate(registry);
+                Object.DestroyImmediate(block);
+                Object.DestroyImmediate(textures);
+            }
+        }
+
+        private static Texture2D CapturePerspective(Vector3 cameraPosition, Vector3 targetPosition, Color background, int resolution)
+        {
+            var cameraObject = new GameObject("PerspectiveRegressionCamera");
+            var renderTexture = new RenderTexture(resolution, resolution, 24, RenderTextureFormat.ARGB32);
+            var readback = new Texture2D(resolution, resolution, TextureFormat.RGB24, false);
+            try
+            {
+                Camera camera = cameraObject.AddComponent<Camera>();
+                camera.transform.SetPositionAndRotation(cameraPosition, Quaternion.LookRotation(targetPosition - cameraPosition, Vector3.up));
+                camera.orthographic = false;
+                camera.fieldOfView = 65f;
+                camera.aspect = 1f;
+                camera.clearFlags = CameraClearFlags.SolidColor;
+                camera.backgroundColor = background;
+                camera.nearClipPlane = 0.1f;
+                camera.farClipPlane = 60f;
+                camera.targetTexture = renderTexture;
+                camera.Render();
+
+                RenderTexture previous = RenderTexture.active;
+                RenderTexture.active = renderTexture;
+                readback.ReadPixels(new Rect(0f, 0f, resolution, resolution), 0, 0);
+                readback.Apply(false, false);
+                RenderTexture.active = previous;
+                camera.targetTexture = null;
+                return readback;
+            }
+            finally
+            {
+                Object.DestroyImmediate(cameraObject);
+                Object.DestroyImmediate(renderTexture);
+            }
+        }
+
         private static Texture2D CaptureTopFace(Vector3 cameraPosition)
         {
             var cameraObject = new GameObject("RegressionCamera");

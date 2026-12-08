@@ -1,0 +1,4 @@
+### Bugfixes
+
+1. Fixed single-pixel sky-color pinhole leaks along dark cave seams and section borders by adding watertight perimeter T-junction stitching to `MeshJob.cs`: greedy rectangles record all section vertices in a `616 B` `17^3` bitmask, detect neighbor-section boundary vertices directly from the neighborhood `Flags` buffer, and triangulate stitched perimeter chains cleanly without degenerate triangles or extra vertex attributes (`SectionVertex` remains `12 B`).
+2. Added deterministic mesh-topology T-junction verification (`MeshingTests.GreedyMeshHasZeroTJunctionsWithinAndAcrossSections`) and multi-angle GPU pixel-readback verification (`RenderingTests.GreedyCaveFloorRendersZeroSkyLeakPinholes`) confirming `0` T-junctions and `0` leaked sky pixels across `262,144` rendered cave pixels.

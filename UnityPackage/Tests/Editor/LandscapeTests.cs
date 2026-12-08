@@ -129,8 +129,8 @@ namespace reromanlee.BlockyMesher.Tests
                 // Top and 4 sides merge into 5 greedy quads while the overhang underside keeps its smooth sky-light gradient.
                 Assert.Less(Sections.Single().Mesh.vertexCount, 1100, "top and sides merge into 5 greedy quads while overhang shadow keeps smooth gradient");
                 _landscape.IsSolidBelowWorld = true;
-                // 5 greedy quads (top 16x16 + four 16x15 upper sides = 20 verts) + 64 ground-crease AO quads (256 verts) = 276 verts vs 5,120 non-greedy.
-                Assert.AreEqual(276, Sections.Single().Mesh.vertexCount, "solid world floor preserves 64 ground-crease AO quads and merges all remaining 5 faces");
+                // 5 greedy faces (20 corners + 60 stitched T-vertices along y=1 seam) + 64 ground-crease AO quads (256 verts) = 336 verts vs 5,120 non-greedy.
+                Assert.AreEqual(336, Sections.Single().Mesh.vertexCount, "solid world floor preserves 64 ground-crease AO quads and stitches all remaining 5 greedy faces without T-junctions");
             }
         }
 

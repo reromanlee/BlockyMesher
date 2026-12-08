@@ -13,7 +13,7 @@ Version `3.1.0` adds configurable `Landscape.LightLevels` (`1..15`, default `7`)
 ### Features
 
 1. Standalone block structures and endless streaming terrain with public world events.
-2. Lossless hybrid greedy meshing inside `12`-byte vertices with `64 KB` neighborhood copy.
+2. Watertight hybrid greedy meshing inside `12`-byte vertices with zero T-junction pinholes and compact neighborhood copy.
 3. Burst greedy-merged 3D extruded item meshes (`16x16`, `32x32`, `64x64`, sprites) and Editor baker.
 4. Animated infinite volumetric and flat sky clouds with two-pass depth prepass and radial horizon fade.
 5. Configurable `1..15` light levels, `16`-color block light, custom darkest cave color, smooth falloff, and `256`-tile mip-`0` AO.
@@ -28,7 +28,7 @@ Detailed about features - see [FEATURES.md](Documentation/FEATURES.md). Detailed
 
 ### Performance
 
-Measured in Unity `6000.5.11f1` (`19` worker threads): section builds finish in `0.073..0.615 ms` parallel (`0.345..1.717 ms` single-threaded Burst) using `289.0 KB` of native work memory at default `7` light levels (`0.173 ms` parallel / `0.916 ms` 1-thread at `11` levels; `0.241 ms` / `1.207 ms` at `15` levels), cutting flat room vertices by `97.3%` (`56` vs `2,096`). Endless hills at view radius `8` (`293` columns, `309` draw calls, `181.8k` triangles) stream in `96 ms` and hold `4.12 MB` of blocks plus `5.20 MB` of GPU-only meshes (`0 B` CPU copy).
+Measured in Unity `6000.5.11f1` (`19` worker threads): section builds finish in `0.076..0.599 ms` parallel (`0.343..2.335 ms` single-threaded Burst) using `289.0 KB` of native work memory at default `7` light levels (`0.173 ms` parallel / `0.916 ms` 1-thread at `11` levels; `0.241 ms` / `1.207 ms` at `15` levels), cutting flat room vertices by `91.6%` (`176` vs `2,096`) with zero T-junction cracks. Endless hills at view radius `8` (`293` columns, `309` draw calls, `181.8k` triangles) stream in `96 ms` and hold `4.12 MB` of blocks plus `5.20 MB` of GPU-only meshes (`0 B` CPU copy).
 
 3D extruded items build in `0.006 ms` (`16x16`, `81.2%` fewer vertices than naive cubes), `0.016 ms` (`32x32`, `88.0%` fewer), and `0.048 ms` (`64x64`, `93.5%` fewer) with `0 B` steady-state workspace allocation. Sky clouds translate smoothly every frame (`0 B` GC, `0` remeshes on `99%` of frames) and rebuild on cell crossings in `0.030..0.096 ms` (`Volumetric`, `312..968` tris) or `0.012..0.033 ms` (`Flat`, `60..200` tris).
 
