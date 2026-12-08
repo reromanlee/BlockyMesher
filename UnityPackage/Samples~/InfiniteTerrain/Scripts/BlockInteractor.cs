@@ -1,7 +1,6 @@
 using System;
 using reromanlee.BlockyMesher.Contracts;
 using UnityEngine;
-using UnityEngine.Serialization;
 
 namespace reromanlee.BlockyMesher.Samples
 {
@@ -17,13 +16,10 @@ namespace reromanlee.BlockyMesher.Samples
         [SerializeField] private Landscape landscape;
         [SerializeField] private LandscapeStreamer streamer;
 
-        [FormerlySerializedAs("placeable")]
         [SerializeField] private BlockDefinition[] placeableBlocks = Array.Empty<BlockDefinition>();
 
-        [FormerlySerializedAs("reach")]
         [SerializeField, Min(0.5f)] private float reachMeters = 8f;
 
-        [FormerlySerializedAs("secondsToBreak")]
         [SerializeField, Min(0.05f)] private float breakDurationSeconds = 0.5f;
 
         private int _selectedIndex;
@@ -48,28 +44,13 @@ namespace reromanlee.BlockyMesher.Samples
                 _selectedIndex = 0;
             }
 
-            int requestedSelection = -1;
-            float scrollDelta = 0f;
-            bool isSavePressed = false;
-            bool isLoadPressed = false;
-            bool isBreakHeld = false;
-            bool isPlacePressed = false;
-
-#if ENABLE_LEGACY_INPUT_MANAGER
-            int shortcutCount = Mathf.Min(placeableBlocks.Length, 9);
-            for (int index = 0; index < shortcutCount; index++)
-            {
-                if (Input.GetKeyDown(KeyCode.Alpha1 + index))
-                {
-                    requestedSelection = index;
-                }
-            }
-            scrollDelta = Input.mouseScrollDelta.y;
-            isSavePressed = Input.GetKeyDown(KeyCode.F5);
-            isLoadPressed = Input.GetKeyDown(KeyCode.F9);
-            isBreakHeld = Input.GetMouseButton(0);
-            isPlacePressed = Input.GetMouseButtonDown(1);
-#endif
+            IInfiniteTerrainInputBackend input = InfiniteTerrainInput.Current;
+            int requestedSelection = input.ReadHotbarSelection(placeableBlocks.Length);
+            float scrollDelta = input.ScrollDelta;
+            bool isSavePressed = input.IsSavePressed;
+            bool isLoadPressed = input.IsLoadPressed;
+            bool isBreakHeld = input.IsBreakHeld;
+            bool isPlacePressed = input.IsPlacePressed;
 
             if (requestedSelection >= 0)
             {

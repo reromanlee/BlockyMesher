@@ -151,10 +151,10 @@ MonoBehaviour:
   m_EditorClassIdentifier: reromanlee.BlockyMesher::reromanlee.BlockyMesher.Landscape
   registry: {fileID: 11400000, guid: 657c20d60f47a6449ac238c6a4b23480, type: 2}
   sectionsPerColumn: 16
-  smoothLighting: 1
-  solidBelowWorld: 1
-  colliders: 0
-  frameBudgetMs: 4
+  hasSmoothLighting: 1
+  isSolidBelowWorld: 1
+  colliderMode: 0
+  frameBudgetMilliseconds: 4
   pattern: {fileID: 0}
 --- !u!114 &85779597
 MonoBehaviour:
@@ -171,8 +171,8 @@ MonoBehaviour:
   generator: {fileID: 11400000, guid: 395adc47f904a6648b404e23e60bd695, type: 2}
   focusPoints:
   - {fileID: 698592738}
-  viewRadius: 8
-  physicsRadius: 2
+  viewRadiusColumns: 8
+  physicsRadiusColumns: 2
 --- !u!4 &85779598
 Transform:
   m_ObjectHideFlags: 0
@@ -222,7 +222,7 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: reromanlee.BlockyMesher.Samples.InfiniteTerrain::reromanlee.BlockyMesher.Samples.DayNightCycle
   sceneCamera: {fileID: 698592737}
-  stats: {fileID: 698592734}
+  metricsOverlay: {fileID: 698592734}
   secondsPerDay: 40
 --- !u!114 &698592734
 MonoBehaviour:
@@ -237,8 +237,8 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: reromanlee.BlockyMesher::reromanlee.BlockyMesher.LandscapeStatsOverlay
   landscape: {fileID: 85779596}
-  visible: 1
-  interval: 0.25
+  isVisible: 1
+  refreshIntervalSeconds: 0.25
 --- !u!114 &698592735
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -253,7 +253,7 @@ MonoBehaviour:
   m_EditorClassIdentifier: reromanlee.BlockyMesher.Samples.InfiniteTerrain::reromanlee.BlockyMesher.Samples.BlockInteractor
   landscape: {fileID: 85779596}
   streamer: {fileID: 85779597}
-  placeable:
+  placeableBlocks:
   - {fileID: 11400000, guid: b18c9cbbc1840b446abd08917b53fca9, type: 2}
   - {fileID: 11400000, guid: 52a0de03b2922794d97ad06d760cb46d, type: 2}
   - {fileID: 11400000, guid: 587ce5a33e191cf4b94af1d5eb431ace, type: 2}
@@ -264,8 +264,8 @@ MonoBehaviour:
   - {fileID: 11400000, guid: a26c7ef9dca23364ba0fe6590c5ac57e, type: 2}
   - {fileID: 11400000, guid: 53ca83638cfc87249a74032a93d051f2, type: 2}
   - {fileID: 11400000, guid: 0e09dbed6fa0be4469d6ca9532dd9613, type: 2}
-  reach: 8
-  secondsToBreak: 0.5
+  reachMeters: 8
+  breakDurationSeconds: 0.5
 --- !u!114 &698592736
 MonoBehaviour:
   m_ObjectHideFlags: 0

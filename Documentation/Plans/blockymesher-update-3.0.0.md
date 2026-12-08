@@ -1,7 +1,7 @@
 ### BlockyMesher Update 3.0.0 Plan
 
-- Status: In Progress (1/18 tasks complete | Next: A2)
-- Total Estimate: 10h 30m (Remaining: 10h 05m)
+- Status: In Progress (8/18 tasks complete | Next: D1)
+- Total Estimate: 10h 30m (Remaining: 6h 40m)
 - Execution Mode: Parallel waves via Coordinator (`B2` and `B3` write-disjoint after `B1`; Slices 1, 2, and 3 execute sequentially along PR boundaries)
 - Delivery: 3 PRs (`refactor: voxel core api` -> `A, B, C`; `feature: 3d item meshes` -> `D, E`; `feature: 3d sky clouds` -> `F, G, H`)
 - Goal: Overhaul `BlockyMesher` into a `3.0.0` production-ready Unity Package Manager (`UPM`) package for Minecraft-like cubic worlds launching on `WebGL` and scaling to `Android` (`ARM64`), delivering strict AgentClarity compliance, `3.0.0` core API and WebGL/Android hardening, Burst greedy-merged 3D extruded item meshes (`#4`), and infinite cell-snapped Burst volumetric sky clouds (`#5`) verified across Unity `2022.3.62f3` and `6000.5.11f1`.
@@ -42,7 +42,7 @@
   - Action: Add `[*.cs] csharp_prefer_braces = true:warning` and `[*.{ps1,psm1,psd1}] charset = utf-8-bom` to `.editorconfig`; add `.env`, `.DS_Store`, `Thumbs.db`, and `node_modules/` to `.gitignore`; generate an initial borderless `1280x312` `3`-cell `4:3` `Documentation/Assets/blockymesher-collage.png` via `visual_overview.py collage` (`colored-light.jpg`, `ambient-occlusion.jpg`, `raft.jpg`), replace the Markdown image table in `README.md` with that strip, and fix `hit.Block`/`hit.Adjacent` to `hit.BlockPosition`/`hit.AdjacentPosition`; add `Android` to `.github/workflows/unity.yml` `builds` matrix and update `Documentation/CI.md`.
   - Verify: `harden_rules.py check --strict`, `repository_workflow.py check --require-feature-branch`, `visual_overview.py check`, `clean_markdown.py check`, and `clean_text.py check` exit `0`.
 
-- [ ] A2. Probe dual-Unity CLI test and WebGL/Android build harness (Depends on: A1 | Tier: Low | Effort: Low | Est: 15m)
+- [x] A2. Probe dual-Unity CLI test and WebGL/Android build harness (Depends on: A1 | Tier: Low | Effort: Low | Est: 15m)
   - Context: Confirms exact CLI flags, zero-warning baseline, and local `WebGLSupport` / `AndroidPlayer` readiness on both `2022.3.62f3` and `6000.5.11f1` before modifying `UnityPackage/` sources.
   - Scope & Entry: `Scope: UnityProject harness`, `Entry: UnityProject/Assets/Editor/PlayerBuild.cs`
   - Action: Audit `PlayerBuild.cs` for `2022.3`..`6+` `NamedBuildTarget` compatibility and run baseline EditMode tests via Unity CLI on `2022.3.62f3` and `6000.5.11f1` writing XML/log outputs solely into OS temp scratch (`0` repo artifacts).
@@ -50,25 +50,25 @@
 
 ### B. Core 3.0.0 Engine Overhaul and WebGL/Android Hardening (Depends on: A2 | Est: 2h 05m)
 
-- [ ] B1. Finalize 3.0.0 Contracts, Blocks shader controls, and Generation naming (Depends on: A2 | Tier: Middle | Effort: High | Est: 35m)
+- [x] B1. Finalize 3.0.0 Contracts, Blocks shader controls, and Generation naming (Depends on: A2 | Tier: Middle | Effort: High | Est: 35m)
   - Context: Establishes clean `3.0.0` public contracts with legacy aliases removed and exposes `BlockRegistry` material shading parameters so games configure directional shading, ambient occlusion, minimum light, and alpha cutoff without forking package shaders.
   - Scope & Entry: `Scope: UnityPackage/Runtime/Contracts, Blocks, Generation`, `Entry: UnityPackage/Runtime/Contracts/BlockDefinition.cs`, `UnityPackage/Runtime/Blocks/BlockRegistry.cs`, `UnityPackage/Runtime/Generation/NoiseTerrainStep.cs`, `UnityPackage/Runtime/Rendering/BlockLighting.cs`
   - Action: Remove legacy `[FormerlySerializedAs]` attributes on `BlockDefinition` and `NoiseTerrainStep`; add public `OcclusionStrength`, `DirectionalShading`, `MinimumLight`, `AlphaCutoff` fields/properties, `ApplyMaterialSettings()`, and public `GetMaterial(RenderPass)` on `BlockRegistry` applying values idempotently across cached pass materials with `GraphicsDeviceType.Null` guards; verify `NamingThings`, explicit braces, C# `9.0` syntax, and `0` horizontal/upward imports.
   - Verify: `clean_text.py check UnityPackage/Runtime/Contracts UnityPackage/Runtime/Blocks UnityPackage/Runtime/Generation` exits `0` and `0` sibling imports exist in `Contracts/`, `Blocks/`, or `Generation/`.
 
-- [ ] B2. Harden Storage auto-compaction and BlockShader mobile GLES3 LOD safety (Depends on: B1 | Tier: Top | Effort: High | Est: 30m)
+- [x] B2. Harden Storage auto-compaction and BlockShader mobile GLES3 LOD safety (Depends on: B1 | Tier: Top | Effort: High | Est: 30m)
   - Context: Eliminates gradual `8 KB` section-array creep during long mining sessions on WebGL/Android and eliminates non-uniform branch derivative hazards on Android Adreno/Mali GPUs and WebGL2 in `BlockShader.shader`.
   - Scope & Entry: `Scope: UnityPackage/Runtime/Storage, Rendering/Shaders, Editor`, `Entry: UnityPackage/Runtime/Storage/BlockStorage.cs`, `UnityPackage/Runtime/Rendering/Shaders/BlockShader.shader`, `UnityPackage/Runtime/Rendering/Textures/BlockOcclusion.png.meta`, `UnityPackage/Editor/AmbientOcclusionBaker.cs`
   - Action: Rename clipped locals (`dstX`, `srcX`, `srcY`, `dstYOffset`, `srcOffset`, `dstOffset`) to full words in `BlockStorage.cs` and automatically compact mixed sections back to uniform when edits restore uniformity; update `BlockShader.shader` (both URP and Built-in SubShaders) to sample `_Occlusion` at explicit mip `0` (`SAMPLE_TEXTURE2D_ARRAY_LOD` / `UNITY_SAMPLE_TEX2DARRAY_LOD`) inside the `input.layers.y > 0.5` branch; disable mipmaps on `BlockOcclusion.png.meta` and `AmbientOcclusionBaker.ConfigureImport` for `singleChannel` AO textures; fix stale `MeshJob.OcclusionCase` XML comment reference in `AmbientOcclusionBaker.cs`.
   - Verify: `clean_text.py check UnityPackage/Runtime/Storage UnityPackage/Runtime/Rendering UnityPackage/Editor/AmbientOcclusionBaker.cs` exits `0` and both SubShaders in `BlockShader.shader` use explicit mip `0` for `_Occlusion`.
 
-- [ ] B3. Refactor Meshing to SectionPresenter with immediate Hide VRAM reclaim (Depends on: B1 | Tier: Top | Effort: High | Est: 30m)
+- [x] B3. Refactor Meshing to SectionPresenter with immediate Hide VRAM reclaim (Depends on: B1 | Tier: Top | Effort: High | Est: 30m)
   - Context: Reclaims dead GPU VRAM immediately when pooled sections hide (rather than retaining up to `64` non-readable meshes for `3 s`), removes the banned `Object` suffix on `SectionObject`, and cleans clipped vertex locals in `MeshJob`.
   - Scope & Entry: `Scope: UnityPackage/Runtime/Meshing/`, `Entry: UnityPackage/Runtime/Meshing/SectionPresenter.cs` (moved from `SectionObject.cs`), `UnityPackage/Runtime/Meshing/MeshJob.cs`, `UnityPackage/Runtime/Meshing/SectionBuild.cs`, `UnityPackage/Runtime/Meshing/CollisionJobs.cs`
   - Action: `git mv` `SectionObject.cs` (+ `.meta`) to `SectionPresenter.cs` preserving GUID; rename `SectionObject` -> `SectionPresenter`; destroy non-readable `Mesh` (`if (Mesh != null && !Mesh.isReadable)`) inside `SectionPresenter.Hide()` and detach `_meshFilter.sharedMesh = null` so VRAM releases immediately; rename `opaqueVertCount`, `cutoutVertCount`, `transparentVertCount` in `MeshJob.cs` to full words; verify `0` braceless blocks and `0` horizontal imports.
   - Verify: `unity_package.py check --require-package` exits `0` (`0` orphan/duplicate `.meta` GUIDs) and `SectionPresenter.Hide()` destroys non-readable meshes immediately.
 
-- [ ] B4. Upgrade Root Orchestrators with public world hooks, Raycast filter, and stationary scan skip (Depends on: B2, B3 | Tier: Top | Effort: Extra | Est: 30m)
+- [x] B4. Upgrade Root Orchestrators with public world hooks, Raycast filter, and stationary scan skip (Depends on: B2, B3 | Tier: Top | Effort: Extra | Est: 30m)
   - Context: Exposes production gameplay events and surface queries, lets mining raycasts skip non-collidable water blocks, and cuts stationary-frame `LandscapeStreamer` CPU and battery draw on WebGL/Android by skipping redundant full-column `math.sqrt` scans.
   - Scope & Entry: `Scope: UnityPackage/Runtime/ root`, `Entry: UnityPackage/Runtime/Landscape.cs`, `UnityPackage/Runtime/LandscapeStreamer.cs`, `UnityPackage/Runtime/SectionBuildScheduler.cs`, `UnityPackage/Runtime/LandscapeMetricsOverlay.cs`
   - Action: Remove legacy `[FormerlySerializedAs]` attributes; expose public `Landscape.BlockChanged` (`event Action<Vector3Int, ushort>`), `Landscape.AreaChanged` (`event Action<BoundsInt>`), `Landscape.TryGetSurfaceY(int x, int z, out int surfaceY)`, `LandscapeStreamer.ColumnLoaded` (`event Action<Vector2Int>`), and `LandscapeStreamer.ColumnUnloading` (`event Action<Vector2Int>`); add optional `bool includeNonCollidable = true` parameter to `Landscape.Raycast`; optimize `LandscapeStreamer` to skip `UpdateViewColumns`/`UnloadFarColumns`/`UpdatePhysicsColumns` when focus positions and storage revision are unchanged and compare squared distances without `math.sqrt`; rewire `SectionBuildScheduler` to `SectionPresenter` and invoke `TryCompact` when builds observe all-uniform edited sections.
@@ -76,13 +76,13 @@
 
 ### C. Dual-Input Samples, Editor Metrics Window, and Slice 1 Verification (Depends on: B4 | Est: 1h 05m)
 
-- [ ] C1. Fix dual InputSystem support in Samples~ and rename LandscapeMetricsWindow (Depends on: B4 | Tier: Middle | Effort: High | Est: 35m)
+- [x] C1. Fix dual InputSystem support in Samples~ and rename LandscapeMetricsWindow (Depends on: B4 | Tier: Middle | Effort: High | Est: 35m)
   - Context: Restores advertised dual `com.unity.inputsystem` (`BLOCKY_MESHER_INPUT_SYSTEM`) and legacy `UnityEngine.Input` compatibility in both existing samples so Unity `6` Input-System-only projects work out of the box, aligns `LandscapeStatsWindow` -> `LandscapeMetricsWindow`, and updates sample scene/asset serialized keys cleanly for `3.0.0`.
   - Scope & Entry: `Scope: UnityPackage/Editor and Samples~/InfiniteTerrain, Raft`, `Entry: UnityPackage/Editor/LandscapeMetricsWindow.cs` (moved from `LandscapeStatsWindow.cs`), `UnityPackage/Samples~/InfiniteTerrain/Scripts/reromanlee.BlockyMesher.Samples.InfiniteTerrain.asmdef`, `UnityPackage/Samples~/InfiniteTerrain/Scripts/BlockInteractor.cs`, `UnityPackage/Samples~/Raft/Scripts/reromanlee.BlockyMesher.Samples.Raft.asmdef`
   - Action: `git mv` `LandscapeStatsWindow.cs` (+ `.meta`) to `LandscapeMetricsWindow.cs` (menu `Window/BlockyMesher/Landscape Metrics`); add `com.unity.inputsystem >= 1.0.0 -> BLOCKY_MESHER_INPUT_SYSTEM` `versionDefines` and optional `Unity.InputSystem` reference (or guarded `#if BLOCKY_MESHER_INPUT_SYSTEM && ENABLE_INPUT_SYSTEM` with `#elif ENABLE_LEGACY_INPUT_MANAGER` fallback) to `InfiniteTerrain` and `Raft` `.asmdef` files and all 5 sample scripts (`BlockInteractor`, `DayNightCycle`, `FlyCamera`, `OrbitCamera`, `RaftWorkshop`), renaming `DayNightCycle.stats` -> `metricsOverlay` and refreshing serialized YAML field names in `InfiniteTerrain` and `Raft` scenes/assets.
   - Verify: `unity_package.py check --require-package` exits `0`, both sample `.asmdef` manifests define `BLOCKY_MESHER_INPUT_SYSTEM`, and both samples compile cleanly with `0` warnings.
 
-- [ ] C2. Expand Core 3.0.0 Tests and verify Slice 1 across Unity 2022.3.62f3 and 6000.5.11f1 (Depends on: C1 | Tier: Top | Effort: High | Est: 30m)
+- [x] C2. Expand Core 3.0.0 Tests and verify Slice 1 across Unity 2022.3.62f3 and 6000.5.11f1 (Depends on: C1 | Tier: Top | Effort: High | Est: 30m)
   - Context: Proves all `3.0.0` core refactors, public gameplay events, Raycast filtering, `BlockRegistry` shader knobs, `Hide()` VRAM reclaim, auto-compaction, and `0 B` stationary tick allocations pass across both target Unity editors before Slice 2 starts.
   - Scope & Entry: `Scope: UnityPackage/Tests/`, `Entry: UnityPackage/Tests/Editor/LandscapeTests.cs`, `UnityPackage/Tests/Editor/WorldTests.cs`, `UnityPackage/Tests/Editor/StorageTests.cs`, `UnityPackage/Tests/Editor/RenderingTests.cs`
   - Action: Update existing tests for `SectionPresenter` and `3.0.0` signatures; add assertions for `Landscape.BlockChanged`/`AreaChanged`/`TryGetSurfaceY`, `LandscapeStreamer.ColumnLoaded`/`ColumnUnloading`, `Raycast(..., includeNonCollidable: false)` skipping water, `BlockRegistry` `DirectionalShading`/`OcclusionStrength`/`MinimumLight`/`AlphaCutoff` material sync, `SectionPresenter.Hide()` destroying non-readable `Mesh`, automatic section compaction after mining back to air, and stationary `0 B` streaming ticks; run full EditMode and PlayMode suites on `2022.3.62f3` and `6000.5.11f1`.

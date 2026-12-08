@@ -4,14 +4,14 @@ using UnityEngine;
 
 namespace reromanlee.BlockyMesher.Editor
 {
-    /// <summary>Live stats of every landscape in the open scenes.</summary>
-    public sealed class LandscapeStatsWindow : EditorWindow
+    /// <summary>Live metrics of every landscape in the open scenes.</summary>
+    public sealed class LandscapeMetricsWindow : EditorWindow
     {
         private Vector2 _scrollPosition;
         private double _nextRepaintTimeSeconds;
 
-        [MenuItem("Window/BlockyMesher/Landscape Stats")]
-        public static void Open() => GetWindow<LandscapeStatsWindow>("Landscape Stats");
+        [MenuItem("Window/BlockyMesher/Landscape Metrics")]
+        public static void Open() => GetWindow<LandscapeMetricsWindow>("Landscape Metrics");
 
         private void OnEnable()
         {

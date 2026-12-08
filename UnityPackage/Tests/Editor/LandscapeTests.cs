@@ -35,7 +35,7 @@ namespace reromanlee.BlockyMesher.Tests
             _blocks.Dispose();
         }
 
-        private List<SectionObject> Sections => _landscape.Scheduler.Objects.ToList();
+        private List<SectionPresenter> Sections => _landscape.Scheduler.Objects.ToList();
 
         [Test]
         public void AssigningARegistryMakesItReady()
@@ -93,7 +93,7 @@ namespace reromanlee.BlockyMesher.Tests
             _landscape.SetBlock(new Vector3Int(15, 5, 5), Stone);
             _landscape.SetBlock(new Vector3Int(16, 5, 5), Stone);
             Assert.AreEqual(2, Sections.Count);
-            foreach (SectionObject section in Sections)
+            foreach (SectionPresenter section in Sections)
             {
                 if (section.Mesh != null)
                 {
@@ -126,7 +126,11 @@ namespace reromanlee.BlockyMesher.Tests
             Assert.AreEqual(0, _landscape.Storage.MixedSectionCount);
             if (Sections.Single().Mesh != null)
             {
-                Assert.AreEqual(6 * 4, Sections.Single().Mesh.vertexCount, "solid cube merges to 6 greedy faces");
+                // Top and 4 sides merge into 5 greedy quads while the overhang underside keeps its smooth sky-light gradient.
+                Assert.Less(Sections.Single().Mesh.vertexCount, 1100, "top and sides merge into 5 greedy quads while overhang shadow keeps smooth gradient");
+                _landscape.IsSolidBelowWorld = true;
+                // 5 greedy quads (top 16x16 + four 16x15 upper sides = 20 verts) + 64 ground-crease AO quads (256 verts) = 276 verts vs 5,120 non-greedy.
+                Assert.AreEqual(276, Sections.Single().Mesh.vertexCount, "solid world floor preserves 64 ground-crease AO quads and merges all remaining 5 faces");
             }
         }
 
@@ -293,14 +297,52 @@ namespace reromanlee.BlockyMesher.Tests
         }
 
         [Test]
+        public void RaycastCanIgnoreNonCollidableBlocks()
+        {
+            _landscape.SetBlock(new Vector3Int(5, 5, 5), Water);
+            _landscape.SetBlock(new Vector3Int(8, 5, 5), Stone);
+            var ray = new Ray(new Vector3(0.5f, 5.5f, 5.5f), Vector3.right);
+
+            Assert.IsTrue(_landscape.Raycast(ray, 20f, out BlockHit allHit, includeNonCollidable: true));
+            Assert.AreEqual(Water, allHit.BlockId);
+            Assert.AreEqual(new Vector3Int(5, 5, 5), allHit.BlockPosition);
+
+            Assert.IsTrue(_landscape.Raycast(ray, 20f, out BlockHit solidHit, includeNonCollidable: false));
+            Assert.AreEqual(Stone, solidHit.BlockId);
+            Assert.AreEqual(new Vector3Int(8, 5, 5), solidHit.BlockPosition);
+        }
+
+        [Test]
+        public void TryGetSurfaceYReturnsHighestNonAirBlock()
+        {
+            Assert.IsFalse(_landscape.TryGetSurfaceY(3, 4, out _));
+            _landscape.SetBlock(new Vector3Int(3, 2, 4), Stone);
+            _landscape.SetBlock(new Vector3Int(3, 25, 4), Dirt);
+            Assert.IsTrue(_landscape.TryGetSurfaceY(3, 4, out int surfaceY));
+            Assert.AreEqual(25, surfaceY);
+
+            _landscape.SetBlock(new Vector3Int(3, 25, 4), 0);
+            Assert.IsTrue(_landscape.TryGetSurfaceY(3, 4, out surfaceY));
+            Assert.AreEqual(2, surfaceY);
+
+            _landscape.SetBlock(new Vector3Int(3, 2, 4), 0);
+            Assert.IsFalse(_landscape.TryGetSurfaceY(3, 4, out _));
+        }
+
+        [Test]
         public void EditsAreReported()
         {
-            var changes = new List<(int3, ushort)>();
+            var changes = new List<(Vector3Int, ushort)>();
+            var areas = new List<BoundsInt>();
             _landscape.BlockChanged += (position, blockId) => changes.Add((position, blockId));
+            _landscape.AreaChanged += area => areas.Add(area);
             _landscape.SetBlock(new Vector3Int(1, 2, 3), Dirt);
             _landscape.SetBlock(new Vector3Int(1, 2, 3), Dirt);
+            _landscape.Fill(new BoundsInt(0, 0, 0, 2, 2, 2), Stone);
             Assert.AreEqual(1, changes.Count);
-            Assert.AreEqual((new int3(1, 2, 3), Dirt), changes[0]);
+            Assert.AreEqual((new Vector3Int(1, 2, 3), Dirt), changes[0]);
+            Assert.AreEqual(1, areas.Count);
+            Assert.AreEqual(new BoundsInt(0, 0, 0, 2, 2, 2), areas[0]);
         }
 
         [Test]

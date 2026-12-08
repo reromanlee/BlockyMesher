@@ -21,8 +21,8 @@ MonoBehaviour:
     forward: 5
     back: 5
   renderPass: 1
-  lightPasses: 1
-  emission: 0
+  allowsLight: 1
+  emissionLevel: 0
   lightColor: {r: 1, g: 1, b: 1, a: 1}
-  collidable: 1
-  hideSameNeighborFaces: 1
+  isCollidable: 1
+  hidesSameNeighborFaces: 1
