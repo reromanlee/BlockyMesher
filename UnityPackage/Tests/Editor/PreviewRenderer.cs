@@ -276,6 +276,95 @@ namespace reromanlee.BlockyMesher.Tests
             Debug.Log($"Item showcase preview written to {folder}");
         }
 
+        [Test]
+        public void RenderRaftShowcase()
+        {
+            if (SystemInfo.graphicsDeviceType == GraphicsDeviceType.Null)
+            {
+                Assert.Ignore("Preview rendering requires a graphics device.");
+            }
+
+            EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
+            RenderSettings.fog = true;
+            RenderSettings.fogMode = FogMode.Linear;
+            RenderSettings.fogColor = Sky;
+            RenderSettings.fogStartDistance = 60f;
+            RenderSettings.fogEndDistance = 160f;
+            BlockLighting.SkyColor = Color.white;
+
+            string waterTexturePath = Path.GetFullPath(Path.Combine("Packages", "com.reromanlee.blockymesher", "Samples~", "Raft", "Water.png"));
+            if (!File.Exists(waterTexturePath))
+            {
+                waterTexturePath = Path.GetFullPath(Path.Combine("..", "UnityPackage", "Samples~", "Raft", "Water.png"));
+            }
+
+            Texture2D rawWaterTexture = LoadSampleTexture(waterTexturePath);
+            var waterTexture = new Texture2D(rawWaterTexture.width, rawWaterTexture.height, TextureFormat.RGBA32, true)
+            {
+                filterMode = FilterMode.Point,
+                wrapMode = TextureWrapMode.Repeat,
+                anisoLevel = 8,
+            };
+            Color[] waterPixels = rawWaterTexture.GetPixels();
+            var oceanTint = new Color(0.21f, 0.50f, 0.74f, 1f);
+            for (int index = 0; index < waterPixels.Length; index++)
+            {
+                waterPixels[index] *= oceanTint;
+            }
+            waterTexture.SetPixels(waterPixels);
+            waterTexture.Apply(true, false);
+            _created.Add(waterTexture);
+
+            GameObject waterPlane = GameObject.CreatePrimitive(PrimitiveType.Plane);
+            _created.Add(waterPlane);
+            waterPlane.name = "Preview Water";
+            waterPlane.transform.position = Vector3.zero;
+            waterPlane.transform.localScale = new Vector3(40f, 1f, 40f);
+            Shader waterShader = Shader.Find("Unlit/Texture");
+            if (waterShader == null)
+            {
+                waterShader = Shader.Find("Universal Render Pipeline/Unlit");
+            }
+            var waterMaterial = new Material(waterShader);
+            _created.Add(waterMaterial);
+            waterMaterial.SetTexture("_MainTex", waterTexture);
+            waterMaterial.SetTextureScale("_MainTex", new Vector2(400f, 400f));
+            if (waterMaterial.HasProperty("_BaseMap"))
+            {
+                waterMaterial.SetTexture("_BaseMap", waterTexture);
+                waterMaterial.SetTextureScale("_BaseMap", new Vector2(400f, 400f));
+            }
+            waterPlane.GetComponent<MeshRenderer>().sharedMaterial = waterMaterial;
+
+            var raftObject = new GameObject("Preview Raft");
+            _created.Add(raftObject);
+            raftObject.transform.position = new Vector3(-4.5f, 0.15f, -3f);
+            Landscape raft = raftObject.AddComponent<Landscape>();
+            raft.Registry = CreateRegistry();
+            raft.SectionsPerColumn = 1;
+            raft.IsSolidBelowWorld = false;
+
+            using (raft.BatchEdits())
+            {
+                raft.Fill(new BoundsInt(0, 0, 0, 9, 1, 6), Log);
+                raft.Fill(new BoundsInt(4, 1, 1, 5, 3, 4), Planks);
+                raft.Fill(new BoundsInt(5, 1, 2, 3, 2, 2), 0);
+                raft.Fill(new BoundsInt(4, 1, 2, 1, 2, 2), 0);
+                raft.SetBlock(new Vector3Int(6, 2, 1), Glass);
+                raft.SetBlock(new Vector3Int(8, 2, 2), Glass);
+                raft.SetBlock(new Vector3Int(8, 2, 3), Glass);
+                raft.Fill(new BoundsInt(3, 4, 0, 7, 1, 6), Planks);
+                raft.Fill(new BoundsInt(1, 1, 4, 1, 6, 1), Log);
+                raft.SetBlock(new Vector3Int(1, 7, 4), RedLamp);
+                raft.SetBlock(new Vector3Int(1, 1, 1), BlueLamp);
+            }
+
+            string folder = Path.GetFullPath("BlockyMesherPreviews");
+            Directory.CreateDirectory(folder);
+            RenderSnapshot(folder, "raft", new Vector3(-8.2f, 9.5f, -13.8f), new Vector3(0.2f, 2.5f, 0.2f), 50f);
+            Debug.Log($"Raft preview written to {folder}");
+        }
+
         private Texture2D LoadSampleTexture(string path)
         {
             Assert.That(File.Exists(path), Is.True, $"Expected sample item texture at {path}");

@@ -1,6 +1,6 @@
 {
   "name": "com.reromanlee.blockymesher",
-  "version": "3.0.0",
+  "version": "3.0.1",
   "displayName": "BlockyMesher",
   "description": "Data-oriented voxel engine built on Unity Jobs and Burst for standalone block objects, infinite streaming worlds, 3D extruded item meshes, and animated volumetric sky clouds across WebGL, Android, and desktop on URP and Built-in RP.",
   "unity": "2022.3",
