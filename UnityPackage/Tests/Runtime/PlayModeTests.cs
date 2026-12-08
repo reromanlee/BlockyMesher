@@ -47,6 +47,48 @@ namespace reromanlee.BlockyMesher.Tests
         }
 
         [UnityTest]
+        public IEnumerator HidingSectionReleasesNonReadableGpuMeshImmediately()
+        {
+            BlockDefinition stone = ScriptableObject.CreateInstance<BlockDefinition>();
+            stone.id = 1;
+            BlockRegistry registry = ScriptableObject.CreateInstance<BlockRegistry>();
+            registry.blocks = new[] { stone };
+            Landscape landscape = new GameObject("Landscape").AddComponent<Landscape>();
+            landscape.Registry = registry;
+            try
+            {
+                landscape.SetBlock(new Vector3Int(1, 1, 1), stone);
+                landscape.CompleteRebuilds();
+                yield return null;
+
+                MeshFilter filter = landscape.GetComponentInChildren<MeshFilter>();
+                if (UnityObjectLifecycle.IsGraphicsDeviceAvailable)
+                {
+                    Assert.IsNotNull(filter);
+                    Assert.IsNotNull(filter.sharedMesh);
+                    Assert.IsFalse(filter.sharedMesh.isReadable);
+                }
+
+                landscape.SetBlock(new Vector3Int(1, 1, 1), 0);
+                landscape.CompleteRebuilds();
+                yield return null;
+
+                Assert.AreEqual(0, landscape.Scheduler.Objects.Count);
+                Assert.Greater(landscape.Scheduler.PooledObjectCount, 0);
+                if (UnityObjectLifecycle.IsGraphicsDeviceAvailable)
+                {
+                    Assert.IsNull(filter.sharedMesh, "non-readable GPU mesh must be released immediately on Hide");
+                }
+            }
+            finally
+            {
+                Object.Destroy(landscape.gameObject);
+                Object.Destroy(registry);
+                Object.Destroy(stone);
+            }
+        }
+
+        [UnityTest]
         public IEnumerator UrgentBlockEditCompletesWithinFrameWithoutError()
         {
             BlockDefinition stone = ScriptableObject.CreateInstance<BlockDefinition>();

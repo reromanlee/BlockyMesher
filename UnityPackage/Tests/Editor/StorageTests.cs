@@ -93,6 +93,21 @@ namespace reromanlee.BlockyMesher.Tests
         }
 
         [Test]
+        public void SetBlockAndFillAutomaticallyCompactRestoredUniformSections()
+        {
+            _storage.SetBlock(new int3(2, 2, 2), TestBlocks.Stone, shouldCreateColumn: true);
+            Assert.AreEqual(1, _storage.MixedSectionCount);
+
+            _storage.SetBlock(new int3(2, 2, 2), TestBlocks.Air, shouldCreateColumn: false);
+            Assert.AreEqual(0, _storage.MixedSectionCount, "breaking last non-air block must compact section automatically");
+
+            _storage.Fill(new int3(0, 0, 0), new int3(16, 8, 16), TestBlocks.Stone, shouldCreateColumns: false);
+            Assert.AreEqual(1, _storage.MixedSectionCount);
+            _storage.Fill(new int3(0, 8, 0), new int3(16, 16, 16), TestBlocks.Stone, shouldCreateColumns: false);
+            Assert.AreEqual(0, _storage.MixedSectionCount, "completing uniform section via partial Fill must compact automatically");
+        }
+
+        [Test]
         public void SkyStartFollowsTheHighestLightBlocker()
         {
             BlockColumn column = _storage.AddColumn(int2.zero);

@@ -1,5 +1,4 @@
 using UnityEngine;
-using UnityEngine.Serialization;
 
 namespace reromanlee.BlockyMesher.Contracts
 {
@@ -22,22 +21,18 @@ namespace reromanlee.BlockyMesher.Contracts
         public RenderPass renderPass = RenderPass.Opaque;
 
         [Tooltip("Whether light propagates through this block. Ignored when renderPass is Opaque.")]
-        [FormerlySerializedAs("lightPasses")]
         public bool allowsLight;
 
         [Tooltip("Emitted block light level (0 = none, 7 = maximum).")]
-        [FormerlySerializedAs("emission")]
         [Range(0, 7)] public int emissionLevel;
 
         [Tooltip("Emitted light color; up to 16 distinct colors per BlockRegistry.")]
         public Color lightColor = Color.white;
 
         [Tooltip("Whether this block participates in collider generation.")]
-        [FormerlySerializedAs("collidable")]
         public bool isCollidable = true;
 
         [Tooltip("Cull internal faces between adjacent blocks of identical ID (for example glass or water).")]
-        [FormerlySerializedAs("hideSameNeighborFaces")]
         public bool hidesSameNeighborFaces;
 
         protected virtual void OnValidate()

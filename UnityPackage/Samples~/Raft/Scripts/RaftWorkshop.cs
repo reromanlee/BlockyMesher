@@ -36,21 +36,13 @@ namespace reromanlee.BlockyMesher.Samples
                 return;
             }
 
-            Vector3 mousePosition = Vector3.zero;
-            bool isOrbiting = false;
-            bool isRemovePressed = false;
-            bool isAddPressed = false;
-            bool isSavePressed = false;
-            bool isLaunchPressed = false;
-
-#if ENABLE_LEGACY_INPUT_MANAGER
-            mousePosition = Input.mousePosition;
-            isOrbiting = Input.GetKey(KeyCode.LeftAlt) || Input.GetKey(KeyCode.RightAlt);
-            isRemovePressed = Input.GetMouseButtonDown(0);
-            isAddPressed = Input.GetMouseButtonDown(1);
-            isSavePressed = Input.GetKeyDown(KeyCode.S);
-            isLaunchPressed = Input.GetKeyDown(KeyCode.Space);
-#endif
+            IRaftInputBackend input = RaftInput.Current;
+            Vector3 mousePosition = input.PointerPosition;
+            bool isOrbiting = input.IsAltHeld;
+            bool isRemovePressed = input.IsRemovePressed;
+            bool isAddPressed = input.IsAddPressed;
+            bool isSavePressed = input.IsSavePressed;
+            bool isLaunchPressed = input.IsLaunchPressed;
 
             if (!isOrbiting && (isRemovePressed || isAddPressed))
             {

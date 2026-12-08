@@ -1,7 +1,6 @@
 using System.Text;
 using reromanlee.BlockyMesher.Contracts;
 using UnityEngine;
-using UnityEngine.Serialization;
 
 namespace reromanlee.BlockyMesher
 {
@@ -15,11 +14,9 @@ namespace reromanlee.BlockyMesher
         [Tooltip("Target landscape to profile. Auto-discovers the first Landscape in the scene when empty.")]
         [SerializeField] private Landscape landscape;
 
-        [FormerlySerializedAs("visible")]
         [SerializeField] private bool isVisible = true;
 
         [Tooltip("Seconds between overlay text refreshes.")]
-        [FormerlySerializedAs("interval")]
         [SerializeField, Min(0.1f)] private float refreshIntervalSeconds = 0.25f;
 
         private readonly StringBuilder _textBuilder = new StringBuilder(512);

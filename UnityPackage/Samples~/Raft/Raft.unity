@@ -374,10 +374,10 @@ MonoBehaviour:
   m_EditorClassIdentifier: reromanlee.BlockyMesher::reromanlee.BlockyMesher.Landscape
   registry: {fileID: 11400000, guid: e25ac4b415d0f694b8b29b70d2b8fdfb, type: 2}
   sectionsPerColumn: 1
-  smoothLighting: 1
-  solidBelowWorld: 0
-  colliders: 2
-  frameBudgetMs: 4
+  hasSmoothLighting: 1
+  isSolidBelowWorld: 0
+  colliderMode: 2
+  frameBudgetMilliseconds: 4
   pattern: {fileID: 11400000, guid: 09b4f1b352b862e48ae6685cb5f5a9c5, type: 2}
 --- !u!4 &1505001556
 Transform:

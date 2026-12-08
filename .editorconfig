@@ -9,5 +9,13 @@ trim_trailing_whitespace = true
 [*.md]
 trim_trailing_whitespace = false
 
+[*.cs]
+indent_style = space
+indent_size = 4
+csharp_prefer_braces = true:warning
+
 [*.{bat,cmd}]
 end_of_line = crlf
+
+[*.{ps1,psm1,psd1}]
+charset = utf-8-bom

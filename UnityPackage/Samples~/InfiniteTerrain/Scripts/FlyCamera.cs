@@ -8,10 +8,6 @@ namespace reromanlee.BlockyMesher.Samples
     /// </summary>
     public sealed class FlyCamera : MonoBehaviour
     {
-#if ENABLE_LEGACY_INPUT_MANAGER
-        private const float LegacyMouseLookScale = 16f;
-#endif
-
         [SerializeField] private float speed = 10f;
         [SerializeField] private float fastSpeed = 40f;
         [SerializeField] private float lookSensitivity = 0.12f;
@@ -28,26 +24,14 @@ namespace reromanlee.BlockyMesher.Samples
 
         private void Update()
         {
-            bool isCapturePressed = false;
-            bool isReleasePressed = false;
-            Vector2 lookDelta = Vector2.zero;
-            float horizontalInput = 0f;
-            float forwardInput = 0f;
-            float verticalInput = 0f;
-            bool isFastHeld = false;
-
-#if ENABLE_LEGACY_INPUT_MANAGER
-            isCapturePressed = Input.GetMouseButtonDown(0);
-            isReleasePressed = Input.GetKeyDown(KeyCode.Escape);
-            if (Cursor.lockState == CursorLockMode.Locked)
-            {
-                lookDelta = new Vector2(Input.GetAxisRaw("Mouse X"), Input.GetAxisRaw("Mouse Y")) * (lookSensitivity * LegacyMouseLookScale);
-            }
-            horizontalInput = ReadKeyAxis(KeyCode.D, KeyCode.A);
-            forwardInput = ReadKeyAxis(KeyCode.W, KeyCode.S);
-            verticalInput = ReadKeyAxis(KeyCode.Space, KeyCode.LeftControl);
-            isFastHeld = Input.GetKey(KeyCode.LeftShift);
-#endif
+            IInfiniteTerrainInputBackend input = InfiniteTerrainInput.Current;
+            bool isCapturePressed = input.IsCapturePressed;
+            bool isReleasePressed = input.IsReleasePressed;
+            Vector2 lookDelta = Cursor.lockState == CursorLockMode.Locked ? input.ReadLookDelta(lookSensitivity) : Vector2.zero;
+            float horizontalInput = input.HorizontalAxis;
+            float forwardInput = input.ForwardAxis;
+            float verticalInput = input.VerticalAxis;
+            bool isFastHeld = input.IsFastHeld;
 
             if (isCapturePressed && Cursor.lockState != CursorLockMode.Locked)
             {
@@ -72,21 +56,5 @@ namespace reromanlee.BlockyMesher.Samples
             float currentSpeed = isFastHeld ? fastSpeed : speed;
             transform.position += moveDirection * (currentSpeed * Time.deltaTime);
         }
-
-#if ENABLE_LEGACY_INPUT_MANAGER
-        private static float ReadKeyAxis(KeyCode positiveKey, KeyCode negativeKey)
-        {
-            float value = 0f;
-            if (Input.GetKey(positiveKey))
-            {
-                value += 1f;
-            }
-            if (Input.GetKey(negativeKey))
-            {
-                value -= 1f;
-            }
-            return value;
-        }
-#endif
     }
 }

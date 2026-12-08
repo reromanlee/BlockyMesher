@@ -71,16 +71,16 @@ namespace reromanlee.BlockyMesher.Meshing
                     ref boundsMax);
             }
 
-            int opaqueVertCount = opaqueVertices.Length;
-            int cutoutVertCount = cutoutVertices.Length;
-            int transparentVertCount = transparentVertices.Length;
-            int totalVertexCount = opaqueVertCount + cutoutVertCount + transparentVertCount;
+            int opaqueVertexCount = opaqueVertices.Length;
+            int cutoutVertexCount = cutoutVertices.Length;
+            int transparentVertexCount = transparentVertices.Length;
+            int totalVertexCount = opaqueVertexCount + cutoutVertexCount + transparentVertexCount;
             int totalQuadCount = totalVertexCount >> 2;
             int totalIndexCount = totalQuadCount * 6;
 
-            int mask = (opaqueVertCount > 0 ? 1 : 0)
-                | (cutoutVertCount > 0 ? 2 : 0)
-                | (transparentVertCount > 0 ? 4 : 0);
+            int mask = (opaqueVertexCount > 0 ? 1 : 0)
+                | (cutoutVertexCount > 0 ? 2 : 0)
+                | (transparentVertexCount > 0 ? 4 : 0);
             PassMask[0] = mask;
 
             Bounds tightBounds = totalVertexCount > 0
@@ -103,19 +103,19 @@ namespace reromanlee.BlockyMesher.Meshing
 
             NativeArray<SectionVertex> vertices = Output.GetVertexData<SectionVertex>();
             int vertexCursor = 0;
-            if (opaqueVertCount > 0)
+            if (opaqueVertexCount > 0)
             {
-                NativeArray<SectionVertex>.Copy(opaqueVertices.AsArray(), 0, vertices, vertexCursor, opaqueVertCount);
-                vertexCursor += opaqueVertCount;
+                NativeArray<SectionVertex>.Copy(opaqueVertices.AsArray(), 0, vertices, vertexCursor, opaqueVertexCount);
+                vertexCursor += opaqueVertexCount;
             }
-            if (cutoutVertCount > 0)
+            if (cutoutVertexCount > 0)
             {
-                NativeArray<SectionVertex>.Copy(cutoutVertices.AsArray(), 0, vertices, vertexCursor, cutoutVertCount);
-                vertexCursor += cutoutVertCount;
+                NativeArray<SectionVertex>.Copy(cutoutVertices.AsArray(), 0, vertices, vertexCursor, cutoutVertexCount);
+                vertexCursor += cutoutVertexCount;
             }
-            if (transparentVertCount > 0)
+            if (transparentVertexCount > 0)
             {
-                NativeArray<SectionVertex>.Copy(transparentVertices.AsArray(), 0, vertices, vertexCursor, transparentVertCount);
+                NativeArray<SectionVertex>.Copy(transparentVertices.AsArray(), 0, vertices, vertexCursor, transparentVertexCount);
             }
 
             if (useUInt32)
@@ -138,21 +138,21 @@ namespace reromanlee.BlockyMesher.Meshing
             Output.subMeshCount = math.countbits(mask);
             int subMeshIndex = 0;
             int firstQuad = 0;
-            if (opaqueVertCount > 0)
+            if (opaqueVertexCount > 0)
             {
-                int quadCount = opaqueVertCount >> 2;
+                int quadCount = opaqueVertexCount >> 2;
                 SetPassSubMesh(subMeshIndex++, firstQuad, quadCount, tightBounds);
                 firstQuad += quadCount;
             }
-            if (cutoutVertCount > 0)
+            if (cutoutVertexCount > 0)
             {
-                int quadCount = cutoutVertCount >> 2;
+                int quadCount = cutoutVertexCount >> 2;
                 SetPassSubMesh(subMeshIndex++, firstQuad, quadCount, tightBounds);
                 firstQuad += quadCount;
             }
-            if (transparentVertCount > 0)
+            if (transparentVertexCount > 0)
             {
-                int quadCount = transparentVertCount >> 2;
+                int quadCount = transparentVertexCount >> 2;
                 SetPassSubMesh(subMeshIndex, firstQuad, quadCount, tightBounds);
             }
         }

@@ -154,7 +154,7 @@ namespace reromanlee.BlockyMesher.Tests
             }
             Assert.AreEqual(expected, _streamer.LoadedColumnCount);
 
-            foreach (SectionObject section in _landscape.Scheduler.Objects)
+            foreach (SectionPresenter section in _landscape.Scheduler.Objects)
             {
                 Assert.LessOrEqual(math.distance((float2)section.Position.xz + 0.5f, new float2(0.5f, 0.5f)), 2f);
             }
@@ -293,11 +293,32 @@ namespace reromanlee.BlockyMesher.Tests
             _landscape.ColliderMode = ColliderMode.Boxes;
             _streamer.PhysicsRadiusColumns = 0;
             _streamer.LoadEverything();
-            foreach (SectionObject section in _landscape.Scheduler.Objects)
+            foreach (SectionPresenter section in _landscape.Scheduler.Objects)
             {
                 bool hasColliders = section.GameObject.GetComponents<BoxCollider>().Any(box => box.enabled);
                 Assert.AreEqual(section.Position.x == 0 && section.Position.z == 0, hasColliders, $"section {section.Position}");
             }
+        }
+
+        [Test]
+        public void ColumnLoadedAndColumnUnloadingEventsFireAroundStreaming()
+        {
+            var loaded = new HashSet<Vector2Int>();
+            var unloaded = new HashSet<Vector2Int>();
+            _streamer.ColumnLoaded += column => loaded.Add(column);
+            _streamer.ColumnUnloading += column =>
+            {
+                Assert.IsTrue(_landscape.Storage.TryGetColumn(new int2(column.x, column.y), out _), "column must remain readable during ColumnUnloading");
+                unloaded.Add(column);
+            };
+
+            _streamer.LoadEverything();
+            Assert.Greater(loaded.Count, 0);
+            Assert.IsTrue(loaded.Contains(Vector2Int.zero));
+
+            _player.transform.position = new Vector3(2000f, 40f, 8f);
+            _streamer.LoadEverything();
+            Assert.IsTrue(unloaded.Contains(Vector2Int.zero));
         }
     }
 }

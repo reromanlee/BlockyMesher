@@ -53,6 +53,7 @@ namespace reromanlee.BlockyMesher.Storage
         public int MixedSectionCount { get; private set; }
         public int PooledArrayCount => _freeArrays.Count;
         public int PooledColumnCount => _freeColumns.Count;
+        public int ColumnTopologyRevision { get; private set; }
 
         /// <summary>Native memory occupied by active and pooled section arrays plus column skylight heightmaps.</summary>
         public long MemoryBytes => (long)(MixedSectionCount + _freeArrays.Count) * SectionGrid.Volume * sizeof(ushort)
@@ -72,6 +73,7 @@ namespace reromanlee.BlockyMesher.Storage
             column = _freeColumns.Count > 0 ? _freeColumns.Pop() : new BlockColumn(SectionsPerColumn);
             column.Reset(position);
             _columns.Add(position, column);
+            ColumnTopologyRevision++;
             return column;
         }
 
@@ -81,6 +83,7 @@ namespace reromanlee.BlockyMesher.Storage
             {
                 return;
             }
+            ColumnTopologyRevision++;
             for (int sectionIndex = 0; sectionIndex < column.Sections.Length; sectionIndex++)
             {
                 MakeUniform(ref column.Sections[sectionIndex], 0);
@@ -129,6 +132,41 @@ namespace reromanlee.BlockyMesher.Storage
             }
         }
 
+        /// <summary>Finds the highest non-air block Y at (worldX, worldZ) in loaded columns, skipping uniform air sections.</summary>
+        public bool TryGetSurfaceY(int worldX, int worldZ, out int surfaceY)
+        {
+            if (!_columns.TryGetValue(new int2(worldX >> 4, worldZ >> 4), out BlockColumn column))
+            {
+                surfaceY = 0;
+                return false;
+            }
+            int localX = worldX & 15;
+            int localZ = worldZ & 15;
+            int y = HeightBlocks - 1;
+            while (y >= 0)
+            {
+                ref SectionBlocks section = ref column.Sections[y >> 4];
+                if (section.IsUniform)
+                {
+                    if (section.UniformId != 0)
+                    {
+                        surfaceY = y;
+                        return true;
+                    }
+                    y = (y & ~15) - 1;
+                    continue;
+                }
+                if (section.Blocks[SectionGrid.Index(localX, y & 15, localZ)] != 0)
+                {
+                    surfaceY = y;
+                    return true;
+                }
+                y--;
+            }
+            surfaceY = 0;
+            return false;
+        }
+
         /// <summary>Reads one block ID; coordinates outside loaded columns or world height return air (0).</summary>
         public ushort GetBlock(int3 position)
         {
@@ -156,7 +194,8 @@ namespace reromanlee.BlockyMesher.Storage
                 column = AddColumn(columnPosition);
             }
 
-            ref SectionBlocks section = ref column.Sections[position.y >> 4];
+            int sectionIndex = position.y >> 4;
+            ref SectionBlocks section = ref column.Sections[sectionIndex];
             int blockIndex = SectionGrid.Index(position & 15);
             if (section[blockIndex] == blockId)
             {
@@ -167,6 +206,10 @@ namespace reromanlee.BlockyMesher.Storage
                 MakeMixed(ref section);
             }
             section.Blocks[blockIndex] = blockId;
+            if (section.Blocks[0] == blockId)
+            {
+                TryCompact(column, sectionIndex);
+            }
 
             int localX = position.x & 15;
             int localZ = position.z & 15;
@@ -250,6 +293,10 @@ namespace reromanlee.BlockyMesher.Storage
                                 blocksSpan.Slice(SectionGrid.Index(localMin.x, y, z), rowLength).Fill(blockId);
                             }
                         }
+                        if (section.Blocks[0] == blockId)
+                        {
+                            TryCompact(column, sectionIndex);
+                        }
                     }
 
                     int2 columnOrigin = new int2(columnX, columnZ) * SectionGrid.Size;
@@ -330,6 +377,7 @@ namespace reromanlee.BlockyMesher.Storage
                     bool columnModified = false;
                     for (int sectionY = firstSectionY; sectionY <= lastSectionY; sectionY++)
                     {
+                        bool sectionModified = false;
                         int worldYStart = math.max(min.y, sectionY * SectionGrid.Size);
                         int worldYEnd = math.min(max.y, (sectionY + 1) * SectionGrid.Size);
 
@@ -367,9 +415,15 @@ namespace reromanlee.BlockyMesher.Storage
                                         MakeMixed(ref section);
                                     }
                                     section.Blocks[blockIndex] = blockId;
+                                    sectionModified = true;
                                     columnModified = true;
                                 }
                             }
+                        }
+
+                        if (sectionModified && hasColumn)
+                        {
+                            TryCompact(column, sectionY);
                         }
                     }
 
@@ -443,8 +497,8 @@ namespace reromanlee.BlockyMesher.Storage
                     int worldXStart = math.max(clampedMin.x, columnX * SectionGrid.Size);
                     int worldXEnd = math.min(clampedMax.x, (columnX + 1) * SectionGrid.Size);
                     int runLengthX = worldXEnd - worldXStart;
-                    int dstX = worldXStart - min.x;
-                    int srcX = worldXStart - columnX * SectionGrid.Size;
+                    int destinationX = worldXStart - min.x;
+                    int sourceX = worldXStart - columnX * SectionGrid.Size;
 
                     bool hasColumn = _columns.TryGetValue(new int2(columnX, columnZ), out BlockColumn column);
 
@@ -455,27 +509,27 @@ namespace reromanlee.BlockyMesher.Storage
 
                         if (!hasColumn)
                         {
-                            FillExportSlice(destination, min, size, worldYStart, worldYEnd, worldZStart, worldZEnd, dstX, runLengthX, 0);
+                            FillExportSlice(destination, min, size, worldYStart, worldYEnd, worldZStart, worldZEnd, destinationX, runLengthX, 0);
                             continue;
                         }
 
                         SectionBlocks section = column.Sections[sectionY];
                         if (section.IsUniform)
                         {
-                            FillExportSlice(destination, min, size, worldYStart, worldYEnd, worldZStart, worldZEnd, dstX, runLengthX, section.UniformId);
+                            FillExportSlice(destination, min, size, worldYStart, worldYEnd, worldZStart, worldZEnd, destinationX, runLengthX, section.UniformId);
                         }
                         else
                         {
                             ReadOnlySpan<ushort> sectionSpan = section.Blocks.AsReadOnlySpan();
                             for (int worldY = worldYStart; worldY < worldYEnd; worldY++)
                             {
-                                int srcY = worldY - sectionY * SectionGrid.Size;
-                                int dstYOffset = (worldY - min.y) * sliceArea + dstX;
+                                int sourceY = worldY - sectionY * SectionGrid.Size;
+                                int destinationYOffset = (worldY - min.y) * sliceArea + destinationX;
                                 for (int worldZ = worldZStart; worldZ < worldZEnd; worldZ++)
                                 {
-                                    int srcOffset = SectionGrid.Index(srcX, srcY, worldZ - columnZ * SectionGrid.Size);
-                                    int dstOffset = dstYOffset + (worldZ - min.z) * size.x;
-                                    sectionSpan.Slice(srcOffset, runLengthX).CopyTo(destination.Slice(dstOffset, runLengthX));
+                                    int sourceOffset = SectionGrid.Index(sourceX, sourceY, worldZ - columnZ * SectionGrid.Size);
+                                    int destinationOffset = destinationYOffset + (worldZ - min.z) * size.x;
+                                    sectionSpan.Slice(sourceOffset, runLengthX).CopyTo(destination.Slice(destinationOffset, runLengthX));
                                 }
                             }
                         }
@@ -511,14 +565,14 @@ namespace reromanlee.BlockyMesher.Storage
 
             for (int dz = -1; dz <= 1; dz++)
             {
-                int dstStartZ = dz == -1 ? 0 : (dz == 0 ? NeighborhoodGrid.BorderBlocks : NeighborhoodGrid.BorderBlocks + SectionGrid.Size);
-                int srcStartZ = dz == -1 ? NeighborhoodGrid.BorderBlocks : 0;
+                int destinationStartZ = dz == -1 ? 0 : (dz == 0 ? NeighborhoodGrid.BorderBlocks : NeighborhoodGrid.BorderBlocks + SectionGrid.Size);
+                int sourceStartZ = dz == -1 ? NeighborhoodGrid.BorderBlocks : 0;
                 int lengthZ = dz == 0 ? SectionGrid.Size : NeighborhoodGrid.BorderBlocks;
 
                 for (int dx = -1; dx <= 1; dx++)
                 {
-                    int dstStartX = dx == -1 ? 0 : (dx == 0 ? NeighborhoodGrid.BorderBlocks : NeighborhoodGrid.BorderBlocks + SectionGrid.Size);
-                    int srcStartX = dx == -1 ? NeighborhoodGrid.BorderBlocks : 0;
+                    int destinationStartX = dx == -1 ? 0 : (dx == 0 ? NeighborhoodGrid.BorderBlocks : NeighborhoodGrid.BorderBlocks + SectionGrid.Size);
+                    int sourceStartX = dx == -1 ? NeighborhoodGrid.BorderBlocks : 0;
                     int lengthX = dx == 0 ? SectionGrid.Size : NeighborhoodGrid.BorderBlocks;
 
                     bool hasColumn = _columns.TryGetValue(columnPosition + new int2(dx, dz), out BlockColumn column);
@@ -528,13 +582,13 @@ namespace reromanlee.BlockyMesher.Storage
                         ReadOnlySpan<ushort> columnSkySpan = column.SkyStartY.AsReadOnlySpan();
                         for (int offsetZ = 0; offsetZ < lengthZ; offsetZ++)
                         {
-                            int srcSkyRow = (srcStartZ + offsetZ) << 4;
-                            int dstSkyRow = (dstStartZ + offsetZ) * NeighborhoodGrid.Size;
+                            int sourceSkyRow = (sourceStartZ + offsetZ) << 4;
+                            int destinationSkyRow = (destinationStartZ + offsetZ) * NeighborhoodGrid.Size;
                             for (int offsetX = 0; offsetX < lengthX; offsetX++)
                             {
-                                int skyStart = columnSkySpan[(srcStartX + offsetX) | srcSkyRow];
+                                int skyStart = columnSkySpan[(sourceStartX + offsetX) | sourceSkyRow];
                                 int boxSkyStart = (skyStart == 0 && !isSolidBelowWorld) ? 0 : (skyStart - boxBottomY);
-                                destinationSkySpan[dstStartX + offsetX + dstSkyRow] = (byte)math.clamp(boxSkyStart, 0, NeighborhoodGrid.Size);
+                                destinationSkySpan[destinationStartX + offsetX + destinationSkyRow] = (byte)math.clamp(boxSkyStart, 0, NeighborhoodGrid.Size);
                             }
                         }
                     }
@@ -542,41 +596,41 @@ namespace reromanlee.BlockyMesher.Storage
                     {
                         for (int offsetZ = 0; offsetZ < lengthZ; offsetZ++)
                         {
-                            int dstSkyOffset = dstStartX + (dstStartZ + offsetZ) * NeighborhoodGrid.Size;
-                            destinationSkySpan.Slice(dstSkyOffset, lengthX).Fill(missingSkyStart);
+                            int destinationSkyOffset = destinationStartX + (destinationStartZ + offsetZ) * NeighborhoodGrid.Size;
+                            destinationSkySpan.Slice(destinationSkyOffset, lengthX).Fill(missingSkyStart);
                         }
                     }
 
                     for (int dy = -1; dy <= 1; dy++)
                     {
-                        int dstStartY = dy == -1 ? 0 : (dy == 0 ? NeighborhoodGrid.BorderBlocks : NeighborhoodGrid.BorderBlocks + SectionGrid.Size);
-                        int srcStartY = dy == -1 ? NeighborhoodGrid.BorderBlocks : 0;
+                        int destinationStartY = dy == -1 ? 0 : (dy == 0 ? NeighborhoodGrid.BorderBlocks : NeighborhoodGrid.BorderBlocks + SectionGrid.Size);
+                        int sourceStartY = dy == -1 ? NeighborhoodGrid.BorderBlocks : 0;
                         int lengthY = dy == 0 ? SectionGrid.Size : NeighborhoodGrid.BorderBlocks;
 
                         int targetSectionY = sectionY + dy;
                         if (!hasColumn || targetSectionY < 0 || targetSectionY >= SectionsPerColumn)
                         {
-                            FillNeighborhoodSlice(destinationBlockSpan, dstStartX, dstStartY, dstStartZ, lengthX, lengthY, lengthZ, 0);
+                            FillNeighborhoodSlice(destinationBlockSpan, destinationStartX, destinationStartY, destinationStartZ, lengthX, lengthY, lengthZ, 0);
                             continue;
                         }
 
                         SectionBlocks section = column.Sections[targetSectionY];
                         if (section.IsUniform)
                         {
-                            FillNeighborhoodSlice(destinationBlockSpan, dstStartX, dstStartY, dstStartZ, lengthX, lengthY, lengthZ, section.UniformId);
+                            FillNeighborhoodSlice(destinationBlockSpan, destinationStartX, destinationStartY, destinationStartZ, lengthX, lengthY, lengthZ, section.UniformId);
                         }
                         else
                         {
                             ReadOnlySpan<ushort> sourceBlockSpan = section.Blocks.AsReadOnlySpan();
                             for (int offsetY = 0; offsetY < lengthY; offsetY++)
                             {
-                                int srcY = srcStartY + offsetY;
-                                int dstY = dstStartY + offsetY;
+                                int sourceY = sourceStartY + offsetY;
+                                int destinationY = destinationStartY + offsetY;
                                 for (int offsetZ = 0; offsetZ < lengthZ; offsetZ++)
                                 {
-                                    int srcOffset = SectionGrid.Index(srcStartX, srcY, srcStartZ + offsetZ);
-                                    int dstOffset = NeighborhoodGrid.Index(dstStartX, dstY, dstStartZ + offsetZ);
-                                    sourceBlockSpan.Slice(srcOffset, lengthX).CopyTo(destinationBlockSpan.Slice(dstOffset, lengthX));
+                                    int sourceOffset = SectionGrid.Index(sourceStartX, sourceY, sourceStartZ + offsetZ);
+                                    int destinationOffset = NeighborhoodGrid.Index(destinationStartX, destinationY, destinationStartZ + offsetZ);
+                                    sourceBlockSpan.Slice(sourceOffset, lengthX).CopyTo(destinationBlockSpan.Slice(destinationOffset, lengthX));
                                 }
                             }
                         }
@@ -809,9 +863,9 @@ namespace reromanlee.BlockyMesher.Storage
 
         private static void FillNeighborhoodSlice(
             Span<ushort> destination,
-            int dstStartX,
-            int dstStartY,
-            int dstStartZ,
+            int destinationStartX,
+            int destinationStartY,
+            int destinationStartZ,
             int lengthX,
             int lengthY,
             int lengthZ,
@@ -819,11 +873,11 @@ namespace reromanlee.BlockyMesher.Storage
         {
             for (int offsetY = 0; offsetY < lengthY; offsetY++)
             {
-                int dstY = dstStartY + offsetY;
+                int destinationY = destinationStartY + offsetY;
                 for (int offsetZ = 0; offsetZ < lengthZ; offsetZ++)
                 {
-                    int dstOffset = NeighborhoodGrid.Index(dstStartX, dstY, dstStartZ + offsetZ);
-                    destination.Slice(dstOffset, lengthX).Fill(blockId);
+                    int destinationOffset = NeighborhoodGrid.Index(destinationStartX, destinationY, destinationStartZ + offsetZ);
+                    destination.Slice(destinationOffset, lengthX).Fill(blockId);
                 }
             }
         }
@@ -836,18 +890,18 @@ namespace reromanlee.BlockyMesher.Storage
             int worldYEnd,
             int worldZStart,
             int worldZEnd,
-            int dstX,
+            int destinationX,
             int runLengthX,
             ushort blockId)
         {
             int sliceArea = size.x * size.z;
             for (int worldY = worldYStart; worldY < worldYEnd; worldY++)
             {
-                int dstYOffset = (worldY - min.y) * sliceArea + dstX;
+                int destinationYOffset = (worldY - min.y) * sliceArea + destinationX;
                 for (int worldZ = worldZStart; worldZ < worldZEnd; worldZ++)
                 {
-                    int dstOffset = dstYOffset + (worldZ - min.z) * size.x;
-                    destination.Slice(dstOffset, runLengthX).Fill(blockId);
+                    int destinationOffset = destinationYOffset + (worldZ - min.z) * size.x;
+                    destination.Slice(destinationOffset, runLengthX).Fill(blockId);
                 }
             }
         }

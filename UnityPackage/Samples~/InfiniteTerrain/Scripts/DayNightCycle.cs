@@ -10,7 +10,7 @@ namespace reromanlee.BlockyMesher.Samples
     public sealed class DayNightCycle : MonoBehaviour
     {
         [SerializeField] private Camera sceneCamera;
-        [SerializeField] private LandscapeMetricsOverlay stats;
+        [SerializeField] private LandscapeMetricsOverlay metricsOverlay;
         [SerializeField, Min(1f)] private float secondsPerDay = 40f;
 
         private static readonly Color DayLight = new Color(1f, 0.97f, 0.9f);
@@ -30,21 +30,17 @@ namespace reromanlee.BlockyMesher.Samples
 
         private void Update()
         {
-            bool isToggleCyclePressed = false;
-            bool isToggleStatsPressed = false;
-
-#if ENABLE_LEGACY_INPUT_MANAGER
-            isToggleCyclePressed = Input.GetKeyDown(KeyCode.T);
-            isToggleStatsPressed = Input.GetKeyDown(KeyCode.F1);
-#endif
+            IInfiniteTerrainInputBackend input = InfiniteTerrainInput.Current;
+            bool isToggleCyclePressed = input.IsToggleCyclePressed;
+            bool isToggleMetricsPressed = input.IsToggleMetricsPressed;
 
             if (isToggleCyclePressed)
             {
                 _isRunning = !_isRunning;
             }
-            if (isToggleStatsPressed && stats != null)
+            if (isToggleMetricsPressed && metricsOverlay != null)
             {
-                stats.IsVisible = !stats.IsVisible;
+                metricsOverlay.IsVisible = !metricsOverlay.IsVisible;
             }
             if (!_isRunning)
             {

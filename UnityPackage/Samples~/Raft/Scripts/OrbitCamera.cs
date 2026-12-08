@@ -19,11 +19,6 @@ namespace reromanlee.BlockyMesher.Samples
         private float _pitchDegrees = 25f;
         private Vector3 _focusPosition;
 
-#if ENABLE_LEGACY_INPUT_MANAGER
-        private bool _wasOrbiting;
-        private Vector3 _previousMousePosition;
-#endif
-
         private void Start()
         {
             _focusPosition = ResolveFocusPosition();
@@ -31,22 +26,9 @@ namespace reromanlee.BlockyMesher.Samples
 
         private void LateUpdate()
         {
-            Vector2 orbitDelta = Vector2.zero;
-            float scrollDelta = 0f;
-
-#if ENABLE_LEGACY_INPUT_MANAGER
-            Vector3 mousePosition = Input.mousePosition;
-            bool isAltHeld = Input.GetKey(KeyCode.LeftAlt) || Input.GetKey(KeyCode.RightAlt);
-            bool isOrbiting = Input.GetMouseButton(2) || (Input.GetMouseButton(0) && isAltHeld);
-            if (isOrbiting && _wasOrbiting)
-            {
-                Vector3 pixelDelta = (mousePosition - _previousMousePosition) * sensitivity;
-                orbitDelta = new Vector2(pixelDelta.x, pixelDelta.y);
-            }
-            _wasOrbiting = isOrbiting;
-            _previousMousePosition = mousePosition;
-            scrollDelta = Input.mouseScrollDelta.y;
-#endif
+            IRaftInputBackend input = RaftInput.Current;
+            Vector2 orbitDelta = input.ReadOrbitDelta(sensitivity);
+            float scrollDelta = input.ScrollDelta;
 
             _yawDegrees += orbitDelta.x;
             _pitchDegrees = Mathf.Clamp(_pitchDegrees - orbitDelta.y, 5f, 85f);

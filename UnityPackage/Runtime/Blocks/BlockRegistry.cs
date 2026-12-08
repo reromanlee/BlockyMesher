@@ -31,6 +31,10 @@ namespace reromanlee.BlockyMesher.Blocks
 
         private static readonly int TexturesPropertyId = Shader.PropertyToID("_Textures");
         private static readonly int OcclusionPropertyId = Shader.PropertyToID("_Occlusion");
+        private static readonly int OcclusionStrengthPropertyId = Shader.PropertyToID("_OcclusionStrength");
+        private static readonly int DirectionalShadingPropertyId = Shader.PropertyToID("_DirectionalShading");
+        private static readonly int MinimumLightPropertyId = Shader.PropertyToID("_MinimumLight");
+        private static readonly int CutoffPropertyId = Shader.PropertyToID("_Cutoff");
         private static readonly int SourceBlendPropertyId = Shader.PropertyToID("_SrcBlend");
         private static readonly int DestinationBlendPropertyId = Shader.PropertyToID("_DstBlend");
         private static readonly int DepthWritePropertyId = Shader.PropertyToID("_ZWrite");
@@ -55,10 +59,63 @@ namespace reromanlee.BlockyMesher.Blocks
         [Tooltip("Crack stage Texture2DArray ordered lightest first. Populated automatically in the Editor.")]
         public Texture2DArray cracks;
 
+        [Header("Shading")]
+        [Tooltip("Strength of prebaked corner ambient occlusion (0 = off, 1 = full).")]
+        [Range(0f, 1f)] public float occlusionStrength = 1f;
+
+        [Tooltip("Minecraft-style directional face shading contrast (0 = flat, 1 = full top/side/bottom contrast).")]
+        [Range(0f, 1f)] public float directionalShading;
+
+        [Tooltip("Minimum ambient light floor in unlit caves (0..1).")]
+        [Range(0f, 1f)] public float minimumLight;
+
+        [Tooltip("Alpha cutoff threshold for Cutout render-pass blocks.")]
+        [Range(0f, 1f)] public float alphaCutoff = 0.5f;
+
         // Unity serializes private fields across script reloads; keep transient runtime caches non-serialized.
         [NonSerialized] private Material[] materials;
         [NonSerialized] private readonly Material[][] materialsByPasses = new Material[PassMaskCombinationCount][];
         [NonSerialized] private bool hasLoggedMissingShader;
+
+        public float OcclusionStrength
+        {
+            get => occlusionStrength;
+            set
+            {
+                occlusionStrength = Mathf.Clamp01(value);
+                ApplyMaterialSettings();
+            }
+        }
+
+        public float DirectionalShading
+        {
+            get => directionalShading;
+            set
+            {
+                directionalShading = Mathf.Clamp01(value);
+                ApplyMaterialSettings();
+            }
+        }
+
+        public float MinimumLight
+        {
+            get => minimumLight;
+            set
+            {
+                minimumLight = Mathf.Clamp01(value);
+                ApplyMaterialSettings();
+            }
+        }
+
+        public float AlphaCutoff
+        {
+            get => alphaCutoff;
+            set
+            {
+                alphaCutoff = Mathf.Clamp01(value);
+                ApplyMaterialSettings();
+            }
+        }
 
         /// <summary>Returns configuration problems that cause rendering or persistence errors; empty when valid.</summary>
         public List<string> Validate()
@@ -222,7 +279,7 @@ namespace reromanlee.BlockyMesher.Blocks
         }
 
         /// <summary>Returns the shared material for one render pass, or null when headless or unshaded.</summary>
-        internal Material GetMaterial(RenderPass pass)
+        public Material GetMaterial(RenderPass pass)
         {
             int passIndex = (int)pass;
             if ((uint)passIndex >= RenderPassCount || !EnsureMaterials())
@@ -230,6 +287,33 @@ namespace reromanlee.BlockyMesher.Blocks
                 return null;
             }
             return materials[passIndex];
+        }
+
+        /// <summary>Pushes current texture references and shading controls to all active shared materials.</summary>
+        public void ApplyMaterialSettings()
+        {
+            if (materials == null)
+            {
+                return;
+            }
+            float clampedOcclusion = Mathf.Clamp01(occlusionStrength);
+            float clampedDirectional = Mathf.Clamp01(directionalShading);
+            float clampedMinimum = Mathf.Clamp01(minimumLight);
+            float clampedCutoff = Mathf.Clamp01(alphaCutoff);
+            for (int passIndex = 0; passIndex < materials.Length; passIndex++)
+            {
+                Material material = materials[passIndex];
+                if (material == null)
+                {
+                    continue;
+                }
+                material.SetTexture(TexturesPropertyId, textures);
+                material.SetTexture(OcclusionPropertyId, ambientOcclusion);
+                material.SetFloat(OcclusionStrengthPropertyId, clampedOcclusion);
+                material.SetFloat(DirectionalShadingPropertyId, clampedDirectional);
+                material.SetFloat(MinimumLightPropertyId, clampedMinimum);
+                material.SetFloat(CutoffPropertyId, clampedCutoff);
+            }
         }
 
         /// <summary>Returns cached pass-ordered materials for <paramref name="passMask"/>, or an empty array when unavailable.</summary>
@@ -306,7 +390,7 @@ namespace reromanlee.BlockyMesher.Blocks
                 SetUpPass(material, pass);
                 materials[passIndex] = material;
             }
-            ApplyTextures();
+            ApplyMaterialSettings();
             return true;
         }
 
@@ -372,26 +456,12 @@ namespace reromanlee.BlockyMesher.Blocks
             });
         }
 
-        private void ApplyTextures()
-        {
-            if (materials == null)
-            {
-                return;
-            }
-            for (int passIndex = 0; passIndex < materials.Length; passIndex++)
-            {
-                Material material = materials[passIndex];
-                if (material == null)
-                {
-                    continue;
-                }
-                material.SetTexture(TexturesPropertyId, textures);
-                material.SetTexture(OcclusionPropertyId, ambientOcclusion);
-            }
-        }
-
         private void OnValidate()
         {
+            occlusionStrength = Mathf.Clamp01(occlusionStrength);
+            directionalShading = Mathf.Clamp01(directionalShading);
+            minimumLight = Mathf.Clamp01(minimumLight);
+            alphaCutoff = Mathf.Clamp01(alphaCutoff);
 #if UNITY_EDITOR
             if (shader == null)
             {
@@ -414,7 +484,7 @@ namespace reromanlee.BlockyMesher.Blocks
             {
                 hasLoggedMissingShader = false;
             }
-            ApplyTextures();
+            ApplyMaterialSettings();
         }
 
         private void OnDisable()

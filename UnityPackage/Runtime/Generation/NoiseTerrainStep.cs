@@ -6,7 +6,6 @@ using Unity.Jobs;
 using Unity.Mathematics;
 using Unity.Profiling;
 using UnityEngine;
-using UnityEngine.Serialization;
 
 namespace reromanlee.BlockyMesher.Generation
 {
@@ -18,37 +17,28 @@ namespace reromanlee.BlockyMesher.Generation
     public sealed class NoiseTerrainStep : GenerationStep
     {
         [Header("Blocks")]
-        [FormerlySerializedAs("surface")]
         public BlockDefinition surfaceBlock;
 
-        [FormerlySerializedAs("subsurface")]
         public BlockDefinition subsurfaceBlock;
 
-        [FormerlySerializedAs("subsurfaceDepth")]
         [Min(0)] public int subsurfaceDepthBlocks = 3;
 
-        [FormerlySerializedAs("stone")]
         public BlockDefinition stoneBlock;
 
         [Tooltip("Optional floor block placed at y = 0.")]
-        [FormerlySerializedAs("bedrock")]
         public BlockDefinition bedrockBlock;
 
         [Header("Shape")]
         [Tooltip("Average terrain elevation in blocks.")]
-        [FormerlySerializedAs("baseHeight")]
         [Min(1)] public int baseHeightBlocks = 48;
 
         [Tooltip("Maximum hill deviation above and below baseHeightBlocks, in blocks.")]
-        [FormerlySerializedAs("amplitude")]
         [Min(0)] public float amplitudeBlocks = 20f;
 
         [Tooltip("Primary horizontal feature wavelength, in blocks.")]
-        [FormerlySerializedAs("scale")]
         [Min(1)] public float horizontalScaleBlocks = 96f;
 
         [Tooltip("Number of fractal noise octaves summed for terrain height.")]
-        [FormerlySerializedAs("octaves")]
         [Range(1, 8)] public int octaveCount = 4;
 
         [Tooltip("Amplitude multiplier applied per successive octave.")]
@@ -56,18 +46,15 @@ namespace reromanlee.BlockyMesher.Generation
 
         [Header("Caves")]
         [Tooltip("Carve 3D simplex caves underground; increases generation time relative to heightmap-only terrain.")]
-        [FormerlySerializedAs("caves")]
         public bool hasCaves;
 
         [Tooltip("3D cave noise wavelength, in blocks.")]
-        [FormerlySerializedAs("caveScale")]
         [Min(1)] public float caveScaleBlocks = 24f;
 
         [Tooltip("Simplex threshold above which blocks are carved to air; higher yields fewer caves.")]
         [Range(0, 1)] public float caveThreshold = 0.45f;
 
         [Tooltip("Minimum Y block coordinate at which caves may carve.")]
-        [FormerlySerializedAs("caveFloor")]
         [Min(0)] public int caveFloorY = 4;
 
         public override JobHandle Schedule(ColumnContext column, NativeArray<ushort> blocks, JobHandle dependsOn)

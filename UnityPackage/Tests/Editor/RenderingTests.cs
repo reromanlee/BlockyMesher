@@ -124,6 +124,7 @@ namespace reromanlee.BlockyMesher.Tests
             Texture2DArray array = AssetDatabase.LoadAssetAtPath<Texture2DArray>(BlockRegistry.AmbientOcclusionTexturePath);
             Assert.IsNotNull(array, "BlockOcclusion.png must import as a 2D array");
             Assert.AreEqual(256, array.depth);
+            Assert.AreEqual(1, array.mipmapCount, "ambient occlusion tiles must disable mipmaps to match explicit LOD 0 sampling");
             if (!UnityObjectLifecycle.IsGraphicsDeviceAvailable)
             {
                 Assert.Ignore("Reading layers back needs a graphics device.");
@@ -161,6 +162,15 @@ namespace reromanlee.BlockyMesher.Tests
                 Assert.AreEqual((int)RenderQueue.Transparent, transparent.renderQueue);
                 Assert.AreEqual(0f, transparent.GetFloat("_ZWrite"));
                 Assert.AreSame(opaque, registry.GetMaterial(RenderPass.Opaque));
+
+                registry.DirectionalShading = 0.75f;
+                registry.OcclusionStrength = 0.6f;
+                registry.MinimumLight = 0.12f;
+                registry.AlphaCutoff = 0.35f;
+                Assert.AreEqual(0.75f, opaque.GetFloat("_DirectionalShading"), 1e-4f);
+                Assert.AreEqual(0.6f, opaque.GetFloat("_OcclusionStrength"), 1e-4f);
+                Assert.AreEqual(0.12f, opaque.GetFloat("_MinimumLight"), 1e-4f);
+                Assert.AreEqual(0.35f, cutout.GetFloat("_Cutoff"), 1e-4f);
             }
             finally
             {
