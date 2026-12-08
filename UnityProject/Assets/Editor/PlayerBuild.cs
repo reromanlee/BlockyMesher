@@ -11,7 +11,8 @@ namespace reromanlee.BlockyMesher.ContinuousIntegration
         private static readonly string[] ScenePaths =
         {
             "Assets/Samples/InfiniteTerrain/InfiniteTerrain.unity",
-            "Assets/Samples/Raft/Raft.unity"
+            "Assets/Samples/Raft/Raft.unity",
+            "Assets/Samples/ItemShowcase/ItemShowcase.unity"
         };
 
         public static void Build()

@@ -1,0 +1,22 @@
+{
+    "name": "reromanlee.BlockyMesher.Samples.ItemShowcase",
+    "rootNamespace": "reromanlee.BlockyMesher.Samples",
+    "references": [
+        "reromanlee.BlockyMesher"
+    ],
+    "includePlatforms": [],
+    "excludePlatforms": [],
+    "allowUnsafeCode": false,
+    "overrideReferences": false,
+    "precompiledReferences": [],
+    "autoReferenced": true,
+    "defineConstraints": [],
+    "versionDefines": [
+        {
+            "name": "com.unity.inputsystem",
+            "expression": "1.0.0",
+            "define": "BLOCKY_MESHER_INPUT_SYSTEM"
+        }
+    ],
+    "noEngineReferences": false
+}

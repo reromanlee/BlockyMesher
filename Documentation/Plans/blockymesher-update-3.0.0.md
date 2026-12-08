@@ -1,7 +1,7 @@
 ### BlockyMesher Update 3.0.0 Plan
 
-- Status: In Progress (11/18 tasks complete | Next: E1)
-- Total Estimate: 10h 30m (Remaining: 4h 40m)
+- Status: In Progress (12/18 tasks complete | Next: F1)
+- Total Estimate: 10h 30m (Remaining: 3h 55m)
 - Execution Mode: Parallel waves via Coordinator (`B2` and `B3` write-disjoint after `B1`; Slices 1, 2, and 3 execute sequentially along PR boundaries)
 - Delivery: 3 PRs (`refactor: voxel core api` -> `A, B, C`; `feature: 3d item meshes` -> `D, E`; `feature: 3d sky clouds` -> `F, G, H`)
 - Goal: Overhaul `BlockyMesher` into a `3.0.0` production-ready Unity Package Manager (`UPM`) package for Minecraft-like cubic worlds launching on `WebGL` and scaling to `Android` (`ARM64`), delivering strict AgentClarity compliance, `3.0.0` core API and WebGL/Android hardening, Burst greedy-merged 3D extruded item meshes (`#4`), and infinite cell-snapped Burst volumetric sky clouds (`#5`) verified across Unity `2022.3.62f3` and `6000.5.11f1`.
@@ -110,7 +110,7 @@
 
 ### E. ItemShowcase Sample and Slice 2 Verification (Depends on: D3 | Est: 45m)
 
-- [ ] E1. Create `Samples~/ItemShowcase` and verify Slice 2 on dual Unity (Depends on: D3 | Tier: Middle | Effort: High | Est: 45m)
+- [x] E1. Create `Samples~/ItemShowcase` and verify Slice 2 on dual Unity (Depends on: D3 | Tier: Middle | Effort: High | Est: 45m)
   - Context: Ships an interactive showcase scene proving `16x16` and `32x32` pixel-art 3D extruded items, sprite-atlas cropping, instanced cave/day-night lighting, and dual input support across Unity `2022.3.62f3` and `6000.5.11f1`.
   - Scope & Entry: `Scope: UnityPackage/Samples~/ItemShowcase and build harness`, `Entry: UnityPackage/Samples~/ItemShowcase/ItemShowcase.unity` (new), `UnityPackage/Samples~/ItemShowcase/Scripts/ItemShowcaseController.cs` (new), `UnityPackage/package.json`, `UnityProject/Assets/Editor/PlayerBuild.cs`
   - Action: Author crisp procedural `16x16` and `32x32` pixel-art item textures (pickaxe, sword, torch, gem) + sprite sheet in `Samples~/ItemShowcase/Textures/` (`FilterMode.Point`, `isReadable: true`), `reromanlee.BlockyMesher.Samples.ItemShowcase.asmdef` (with `BLOCKY_MESHER_INPUT_SYSTEM` `versionDefines`), `ItemShowcaseController.cs` (turntable, resolution/lighting toggle, dual input), and `ItemShowcase.unity`; register `ItemShowcase` in `UnityPackage/package.json` `"samples"` and `PlayerBuild.cs`; generate `.meta` GUIDs via `unity_package.py fix . --write`; run full EditMode and PlayMode suites on `2022.3.62f3` and `6000.5.11f1`.

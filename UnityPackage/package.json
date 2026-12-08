@@ -35,6 +35,11 @@
       "displayName": "Raft",
       "description": "Standalone block pattern landscape floating on water with merged box colliders, runtime editing, and physics buoyancy.",
       "path": "Samples~/Raft"
+    },
+    {
+      "displayName": "Item Showcase",
+      "description": "Burst greedy-extruded 16x16, 32x32, and sprite-atlas 3D items with GPU-instanced shading and live day-night skylight control.",
+      "path": "Samples~/ItemShowcase"
     }
   ],
   "author": {
