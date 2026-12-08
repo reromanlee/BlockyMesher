@@ -28,8 +28,15 @@ namespace reromanlee.BlockyMesher.ContinuousIntegration
             BuildTarget target = EditorUserBuildSettings.activeBuildTarget;
             if (target == BuildTarget.Android)
             {
+                PlayerSettings.companyName = "reromanlee";
+                PlayerSettings.productName = "BlockyMesher";
+                PlayerSettings.SetApplicationIdentifier(NamedBuildTarget.Android, "com.reromanlee.blockymesher.samples");
                 PlayerSettings.SetScriptingBackend(NamedBuildTarget.Android, ScriptingImplementation.IL2CPP);
                 PlayerSettings.Android.targetArchitectures = AndroidArchitecture.ARM64;
+                if (TryReadCommandLineValue("-androidTargetSdk", out string targetSdk) && int.TryParse(targetSdk, out int sdkLevel) && sdkLevel > 0)
+                {
+                    PlayerSettings.Android.targetSdkVersion = (AndroidSdkVersions)sdkLevel;
+                }
             }
 
             BuildReport report = BuildPipeline.BuildPlayer(new BuildPlayerOptions
@@ -48,13 +55,24 @@ namespace reromanlee.BlockyMesher.ContinuousIntegration
 
         private static string ReadCommandLineValue(string flag)
         {
+            if (TryReadCommandLineValue(flag, out string value))
+            {
+                return value;
+            }
+            throw new ArgumentException($"Missing command-line flag: {flag}");
+        }
+
+        private static bool TryReadCommandLineValue(string flag, out string value)
+        {
             string[] arguments = Environment.GetCommandLineArgs();
             int index = Array.IndexOf(arguments, flag);
             if (index < 0 || index >= arguments.Length - 1)
             {
-                throw new ArgumentException($"Missing command-line flag: {flag}");
+                value = null;
+                return false;
             }
-            return arguments[index + 1];
+            value = arguments[index + 1];
+            return true;
         }
     }
 }

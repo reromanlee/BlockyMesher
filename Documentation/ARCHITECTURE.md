@@ -1,17 +1,19 @@
 ### Architecture
 
-`BlockyMesher` `2.0.0` organizes `UnityPackage/Runtime/` as a strict downward `CompositeHierarchy` inside a single runtime assembly (`reromanlee.BlockyMesher.asmdef`): shared zero-dependency sinks (`Common/`, `Contracts/`) sit beneath five isolated domain branches (`Blocks/`, `Storage/`, `Meshing/`, `Rendering/`, `Generation/`), which root orchestrators (`Landscape`, `LandscapeStreamer`, `SectionBuildScheduler`, `LandscapeMetricsOverlay`) wire together without sibling-to-sibling or upward dependencies.
+`BlockyMesher` `3.0.0` organizes `UnityPackage/Runtime/` as a strict downward `CompositeHierarchy` inside a single runtime assembly (`reromanlee.BlockyMesher.asmdef`): zero-dependency sinks (`Common/`, `Contracts/`) sit beneath seven isolated domain branches (`Blocks/`, `Storage/`, `Meshing/`, `Rendering/`, `Generation/`, `Items/`, `Clouds/`), which root orchestrators (`Landscape`, `LandscapeStreamer`, `SectionBuildScheduler`, `LandscapeMetricsOverlay`, `BlockyItem`, `CloudLayer`) compose with zero sibling-to-sibling or upward dependencies.
 
 ### Runtime module hierarchy
 
 1. `Common/` (`Coordinates/`, `Compression/`, `Lifecycle/`): grid indexing (`SectionGrid`, `NeighborhoodGrid`, `FaceDirection`, `FaceFrame`), bit-packed palette codec (`BlockPaletteCodec`, `Crc32Checksum`), and lifecycle utilities (`UnityMainThread`, `UnityObjectLifecycle`, `FrameBudgetClock`, `ThroughputMeter`).
-2. `Contracts/`: behavior-free data structures, enums, and decoupling interfaces (`BlockFlags`, `RenderPass`, `ColliderMode`, `BlockDescriptor`, `FaceTextureIndices`, `BlockDefinition`, `BlockHit`, `BlockEditResult`, `ColumnContext`, `BuildSettings`, `LandscapeMetrics`, `ISectionBuildPolicy`, `IMetricsContributor`, `ILandscapeMetricsSource`).
-3. `Blocks/`: `BlockLookupTable` (flat native `BlockDescriptor`, `byte` `FaceTextureLayers`, and `Color32` light palette arrays) and `BlockRegistry` (validation, `WrapMode.Repeat` checks, and shared render-pass material cache with `GraphicsDeviceType.Null` guards).
-4. `Storage/`: `SectionBlocks` (`8 KB` pooled arrays or uniform `ushort` ID), `BlockColumn` (sections + `512 B` `SkyStartY` heightmap), `ColumnSummaryJobs`, `BlockStorage` (bounded idle-trimmed pools and direct `64 KB` `CopyNeighborhood`), `EditJournal` (`"BMED"` `v2` framed binary diffs with CRC-32 and atomic rollback), and `BlockPattern`.
-5. `Meshing/`: `SectionVertex` (`12` bytes), `LightConnectionTable` (`8` `ulong` words), `LightJob`, `MeshJob`, `CollisionJobs`, `SectionBuild` (`230,428` bytes total native working memory), and `SectionObject`.
-6. `Rendering/`: `BlockLighting` (`SubsystemRegistration` and Editor-load reset), `CrackOverlay`, dual-RP HLSL shaders (`BlockShader.shader`, `CrackShader.shader`), and baked `Texture2DArray` assets.
+2. `Contracts/`: behavior-free data structures, enums, and decoupling interfaces (`BlockFlags`, `RenderPass`, `ColliderMode`, `BlockDescriptor`, `FaceTextureIndices`, `BlockDefinition`, `BlockHit`, `BlockEditResult`, `ColumnContext`, `BuildSettings`, `LandscapeMetrics`, `ItemBuildSettings`, `CloudRenderMode`, `CloudSettings`, `ISectionBuildPolicy`, `IMetricsContributor`, `ILandscapeMetricsSource`).
+3. `Blocks/`: `BlockLookupTable` (flat native `BlockDescriptor`, `byte` `FaceTextureLayers`, and `Color32` light palette arrays) and `BlockRegistry` (validation, `WrapMode.Repeat` checks, public shader tuning knobs `OcclusionStrength`/`DirectionalShading`/`MinimumLight`/`AlphaCutoff`, `ApplyMaterialSettings()`, and `GetMaterial(RenderPass)` with `GraphicsDeviceType.Null` guards).
+4. `Storage/`: `SectionBlocks` (`8 KB` pooled arrays or uniform `ushort` ID), `BlockColumn` (sections + `512 B` `SkyStartY` heightmap), `ColumnSummaryJobs`, `BlockStorage` (bounded idle-trimmed pools, automatic `TryCompact` back to uniform on edits, and direct `64 KB` `CopyNeighborhood`), `EditJournal` (`"BMED"` `v2` framed binary diffs with CRC-32 and atomic rollback), and `BlockPattern`.
+5. `Meshing/`: `SectionVertex` (`12` bytes), `LightConnectionTable` (`8` `ulong` words), `LightJob`, `MeshJob`, `CollisionJobs`, `SectionBuild` (`230,428` bytes total native working memory), and `SectionPresenter` (immediate non-readable GPU `Mesh` disposal on `Hide()`).
+6. `Rendering/`: `BlockLighting` (`SubsystemRegistration` and Editor-load reset driving global `_BlockySkyColor`), `CrackOverlay`, dual-RP HLSL shaders (`BlockShader.shader` with explicit mip-`0` `_Occlusion` sampling, `CrackShader.shader`), and baked `Texture2DArray` assets.
 7. `Generation/`: deterministic Burst column generators (`GenerationStep`, `TerrainGenerator`, `NoiseTerrainStep`).
-8. Root orchestrators: `Landscape` (`DefaultExecutionOrder(-10)`), `LandscapeStreamer` (`DefaultExecutionOrder(-20)` implementing `ISectionBuildPolicy` and `IMetricsContributor`), `SectionBuildScheduler`, and `LandscapeMetricsOverlay`.
+8. `Items/`: Burst greedy pixel-extrusion pipeline (`ItemVertex` `32 B`, `ItemMeshJob`, `ItemMeshWorkspace`, `ItemMeshBuilder`) and dual-RP GPU-instanced `ItemShader.shader` reading `_BlockySkyColor` directly in HLSL.
+9. `Clouds/`: infinite cell-snapped Burst cloud pipeline (`CloudVertex` `16 B`, `CloudPatternMask`, `CloudMeshJob`, `CloudMeshWorkspace`), bundled seamless `256x256` `CloudPattern.png`, and dual-RP two-pass `CloudShader.shader` reading `_BlockySkyColor` directly in HLSL.
+10. Root orchestrators: `Landscape` (`DefaultExecutionOrder(-10)` exposing `BlockChanged`, `AreaChanged`, `TryGetSurfaceY`, and filtered `Raycast`), `LandscapeStreamer` (`DefaultExecutionOrder(-20)` exposing `ColumnLoaded`, `ColumnUnloading`, and stationary-frame scan skip), `SectionBuildScheduler`, `LandscapeMetricsOverlay`, `BlockyItem`, and `CloudLayer`.
 
 ### Section build and meshing pipeline
 
@@ -23,43 +25,50 @@ Every dirty `16 x 16 x 16` section runs an isolated chain of single-threaded Bur
 2. Recomputed light propagation (`LightJob`): computes skylight and up to `16` distinct block light colors (`0..7` attenuation, brightest-first BFS per level) across the `32 x 32 x 32` neighborhood. Nothing is stored persistently between rebuilds.
 3. Lossless hybrid greedy meshing (`MeshJob`): visits exposed faces per axis slice (`X`, `Y`, `Z`). Smooth corner light averages up to `4` reachable neighbors gated by `LightConnectionTable` (`64`-case precomputed connectivity mask), splitting quads along the flatter lighting diagonal. When `BuildSettings.IsGreedyMeshingEnabled` is enabled, coplanar faces with `Occlusion == 0`, matching render pass, matching texture layer, and uniform four-corner sky and block light merge into maximal rectangles. Occluded faces (`Occlusion != 0`) and gradient faces remain `1 x 1` quads, guaranteeing bit-exact visual equivalence with non-greedy meshing.
 4. Collider jobs (`CollisionMeshJob`, `CookColliderJob`, `BoxMergeJob`): `ColliderMode.Mesh` builds `16`-bit slice bitmasks and merges coplanar collidable faces into a collision mesh cooked in `CookColliderJob` inside `LateUpdate` budget; `ColliderMode.Boxes` merges solid volumes into minimal `BoxCollider` AABBs with pooled component caps.
-5. Zero-copy GPU presentation (`SectionBuild.Apply` and `SectionObject`): writes directly into `Mesh.MeshData` with `16`-bit indices when `vertexCount <= 65535`, computes tight section `Bounds` inside `MeshJob`, skips `GameObject.name` formatting in player builds, caches `lastPassMask` to avoid redundant `sharedMaterials` assignment, and calls `UploadMeshData(true)` to release the CPU mesh copy.
+5. Zero-copy GPU presentation (`SectionBuild.Apply` and `SectionPresenter`): writes directly into `Mesh.MeshData` with `16`-bit indices when `vertexCount <= 65535`, computes tight section `Bounds` inside `MeshJob`, skips `GameObject.name` formatting in player builds, caches `lastPassMask` to avoid redundant `sharedMaterials` assignment, calls `UploadMeshData(true)` to release the CPU mesh copy, and destroys non-readable meshes immediately inside `SectionPresenter.Hide()` to reclaim VRAM.
 
-### Streaming, frame budget, and visual outputs
+### 3D extruded item and volumetric cloud pipelines
 
-`LandscapeStreamer` maintains endless hills and caves by scheduling `ClearBlocksJob -> GenerationSteps -> ColumnSummaryJob` per column nearest-first and camera-forward within the shared `FrameBudgetClock`, replaying `EditJournal` entries onto newly generated columns before allowing section builds once all `8` neighbor columns exist.
+1. 3D item meshing (`ItemMeshJob` + `ItemMeshWorkspace` + `BlockyItem`): thresholds `Texture2D`, `Sprite.textureRect`, or `ReadOnlySpan<Color32>` / `NativeArray<Color32>` pixels into a binary solid mask inside Burst, greedily merges maximal opaque rectangles on both front (`-Z`) and back (`+Z`) faces, merges collinear exposed perimeter edges along `+X`, `-X`, `+Y`, and `-Y` into continuous strips sampled at exact texel centers, and outputs a `1.0 x 1.0 x (1.0 / max(W, H))` (aspect-preserved by default) opaque mesh with `0` alpha-clip overdraw. `BlockyItem` caches one GPU-instanced material per `(Texture2D, Shader)` pair and drives per-item tint and cave/sky lighting through `MaterialPropertyBlock`.
+2. Volumetric sky clouds (`CloudMeshJob` + `CloudMeshWorkspace` + `CloudLayer`): samples `CloudPatternMask` with positive modulo across a circular `ViewRadiusCells` window centered on the snapped integer cell `(floor((focusX - driftX) / cellSize), floor((focusZ - driftZ) / cellSize))`. In `Volumetric` mode, `CloudMeshJob` emits greedy-merged top and bottom rectangles plus merged exposed side strips into `16`-byte `CloudVertex` buffers; in `Flat` mode, it emits a single greedy plane. Every frame, `CloudLayer` advances `DriftOffsetMeters` modulo pattern world span (`0` float precision loss), updates `transform.position` and `_CloudFadeParams` with `0 B` managed allocations, and triggers a `< 0.1 ms` Burst rebuild only when crossing a cell boundary.
 
-![Endless terrain with hills and caves](Assets/terrain.jpg)
+![3D extruded pixel items and volumetric clouds](Assets/items.jpg)
 
-`SectionBuildScheduler` tracks dirty sections in a binary min-heap keyed by squared distance to focus, schedules up to `MaxConcurrentBuilds` concurrent chains, and isolates urgent player edits (`SetBlock` within `2` blocks) so `BuildUrgent()` completes only urgent sections without blocking on background streaming jobs.
+### Streaming, lighting, and visual outputs
+
+`LandscapeStreamer` maintains endless hills and caves by scheduling `ClearBlocksJob -> GenerationSteps -> ColumnSummaryJob` per column nearest-first and camera-forward within `FrameBudgetClock`, skipping full-disk rescans on stationary frames (`0 B` GC, squared-distance comparisons), replaying `EditJournal` entries onto newly generated columns, and invoking `ColumnLoaded` and `ColumnUnloading` hooks.
+
+![Endless terrain with hills, caves, and volumetric sky clouds](Assets/terrain.jpg)
+
+`SectionBuildScheduler` tracks dirty sections in a binary min-heap keyed by squared distance to focus, isolates urgent player edits (`SetBlock` within `2` blocks) so `BuildUrgent()` never stalls on background streaming, and triggers `BlockStorage.TryCompact` when edited mixed sections return to uniform.
 
 ![Red and blue lamps illuminating an interior room](Assets/colored-light.jpg)
 
-Each `BlockRegistry` supports up to `16` distinct block light colors (`3`-bit level plus `4`-bit palette index packed per voxel in `LightJob`) blended per channel against `vertexSky * _BlockySkyColor`, allowing continuous day/night transitions via `BlockLighting.SkyColor` with `0` mesh rebuilds.
+Each `BlockRegistry` supports up to `16` distinct block light colors (`3`-bit level plus `4`-bit palette index packed per voxel in `LightJob`) blended per channel against `vertexSky * _BlockySkyColor`. Updating `BlockLighting.SkyColor` tints terrain (`BlockShader`), 3D items (`ItemShader`), and sky clouds (`CloudShader`) together with `0` mesh rebuilds and `0` C# cross-branch coupling.
 
 ![Prebaked ambient occlusion shadows along block corners](Assets/ambient-occlusion.jpg)
 
-`AmbientOcclusionBaker` precomputes `256` `16 x 16` tiles covering every `8`-neighbor solid mask into `BlockOcclusion.png`. In `BlockShader.shader`, `UnpackVertex` decodes `CornerAndFace` (`corner` bits `0..1`, `faceIndex` bits `2..4`, `isGreedy` bit `5`), projects tiling UVs for greedy quads (`WrapMode.Repeat`) or `0..1` UVs for `1 x 1` AO quads, and bypasses `SAMPLE_TEXTURE2D_ARRAY(_Occlusion, ...)` entirely whenever `Occlusion == 0`.
+`AmbientOcclusionBaker` precomputes `256` `16 x 16` tiles covering every `8`-neighbor solid mask into mipmap-free `BlockOcclusion.png`. In `BlockShader.shader`, `UnpackVertex` decodes `CornerAndFace` (`corner` bits `0..1`, `faceIndex` bits `2..4`, `isGreedy` bit `5`), projects tiling UVs for greedy quads (`WrapMode.Repeat`) or `0..1` UVs for `1 x 1` AO quads, and samples `_Occlusion` at explicit mip `0` (`SAMPLE_TEXTURE2D_ARRAY_LOD` / `UNITY_SAMPLE_TEX2DARRAY_LOD`) inside the `Occlusion > 0` branch to prevent mobile GLES3 and WebGL2 non-uniform derivative hazards.
 
 ![Standalone raft floating on water with merged box colliders](Assets/raft.jpg)
 
-Standalone landscapes such as the bundled `Raft` sample run without `LandscapeStreamer`, attaching `ColliderMode.Boxes` to a `Rigidbody` so edits dynamically reshape the vessel's collision boxes and buoyancy in real time.
-
 ### Dual render pipeline shaders and headless safety
 
-1. `BlockShader.shader` and `CrackShader.shader` target `#pragma target 3.5` with `#pragma require 2darray` (`WebGL 2`, OpenGL ES `3.0+`, Vulkan, Metal, D3D11/12).
-2. SubShader 1 declares `PackageRequirements { "com.unity.render-pipelines.universal": "14.0.0" }` with `UniversalForward` (and `DepthOnly` on `BlockShader`) using SRP-Batcher `UnityPerMaterial` constant buffers and URP fog.
-3. SubShader 2 compiles unconditionally against `UnityCG.cginc` for Built-in Render Pipeline projects with identical packed vertex decoding, greedy UV projection, `_OcclusionStrength`, `_DirectionalShading`, `_MinimumLight`, `_Cutoff`, and `_BlockySkyColor` behavior.
-4. When `SystemInfo.graphicsDeviceType == GraphicsDeviceType.Null`, `BlockRegistry`, `SectionObject`, `CrackOverlay`, and `BlockLighting` bypass GPU material, shader-global, and `MeshRenderer` allocation so dedicated servers and headless CI tests execute storage, generation, raycasting, and physics without graphics errors.
+1. `BlockShader.shader`, `CrackShader.shader`, `ItemShader.shader`, and `CloudShader.shader` target `#pragma target 3.5` (`WebGL 2`, OpenGL ES `3.0+`, Vulkan, Metal, D3D11/12).
+2. Each shader ships a `UniversalPipeline` SRP-Batcher `SubShader` (`PackageRequirements` for URP `14.0.0+`) plus an automatic Built-in Render Pipeline fallback `SubShader` using `UnityCG.cginc`.
+3. `CloudShader.shader` renders in two passes on both pipelines: Pass 1 (`SRPDefaultUnlit` in URP, `ColorMask 0`, `ZWrite On`, `Cull Off`) writes nearest cloud depth while discarding faded horizon fragments; Pass 2 (`UniversalForward` in URP, `ZWrite Off`, `ZTest LEqual`, `Cull Off`, `Blend SrcAlpha OneMinusSrcAlpha`) shades only the closest cloud surface per pixel with zero internal double-blending whether viewed from below, inside, or above.
+4. When `SystemInfo.graphicsDeviceType == GraphicsDeviceType.Null`, `BlockRegistry`, `SectionPresenter`, `CrackOverlay`, `BlockLighting`, `BlockyItem`, and `CloudLayer` bypass GPU material and shader-global allocation so dedicated servers and headless CI execute storage, generation, meshing, raycasting, and physics without graphics errors.
 
 ### Memory model and pooling bounds
 
 | Structure | Representation | Pool and trim policy |
 | --- | --- | --- |
-| Uniform section (air or solid) | Single `ushort` ID (`0` array allocated) | None |
+| Uniform section (air or solid) | Single `ushort` ID (`0` array allocated) | Auto-compacted when edits restore uniformity |
 | Mixed section | `16 x 16 x 16` `ushort` array (`8,192 B`) | Pooled up to `BlockStorage` cap; trimmed after idle |
 | Column skylight heights | `16 x 16` `ushort` array (`512 B`) | Pooled with `BlockColumn`; trimmed after idle |
 | `SectionBuild` work buffers | `230,428 B` (`64 KB` blocks, `64 KB` light, scratch) | Pooled across workers; trimmed to `1` after `3 s` idle |
-| `SectionObject` pool | Pooled child `GameObject` + `MeshFilter`/`MeshRenderer` | Capped at `64` idle objects; trimmed to `16` after `3 s` idle |
+| `SectionPresenter` pool | Pooled child `GameObject` + `MeshFilter`/`MeshRenderer` | `Hide()` destroys non-readable `Mesh` immediately; `64` cap, `16` idle |
 | `SectionVertex` | `12 B` (`UNorm8x4` x `3`), GPU-only after upload | `0 B` CPU copy post `UploadMeshData(true)` |
-| `EditJournal` (`v2`) | Sparse `Dictionary<ushort, ushort>` (`<= 128` edits) or bit-packed copy | Framed `"BMED"` + version + CRC-32; atomic rollback on load |
+| `ItemVertex` / `ItemMeshWorkspace` | `32 B` (`Position`, `Normal`, `Uv`) + persistent scratch | Shared instanced material per `(Texture2D, Shader)`; `0 B` rebuilds |
+| `CloudVertex` / `CloudMeshWorkspace` | `16 B` (`Position`, `FaceShade`, `FaceIndex`) + 1 mesh | `0 B` per-frame translation; rebuilds only on cell crossings |
+| `EditJournal` (`v2`) | Sparse `Dictionary<ushort, ushort>` (`<= 128`) or bit-packed | Framed `"BMED"` + version + CRC-32; atomic rollback on load |

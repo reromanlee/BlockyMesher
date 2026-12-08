@@ -2,9 +2,11 @@ using System;
 using System.Diagnostics;
 using System.Text;
 using NUnit.Framework;
+using reromanlee.BlockyMesher.Clouds;
 using reromanlee.BlockyMesher.Common.Coordinates;
 using reromanlee.BlockyMesher.Contracts;
 using reromanlee.BlockyMesher.Generation;
+using reromanlee.BlockyMesher.Items;
 using reromanlee.BlockyMesher.Meshing;
 using reromanlee.BlockyMesher.Storage;
 using Unity.Burst;
@@ -12,6 +14,7 @@ using Unity.Collections;
 using Unity.Jobs;
 using Unity.Jobs.LowLevel.Unsafe;
 using Unity.Mathematics;
+using UnityEditor;
 using UnityEngine;
 using Debug = UnityEngine.Debug;
 using Object = UnityEngine.Object;
@@ -162,6 +165,119 @@ namespace reromanlee.BlockyMesher.Tests
                     Object.DestroyImmediate(player);
                 }
             }
+        }
+
+        [Test]
+        public void ItemBuilds()
+        {
+            var report = new StringBuilder("3D extruded item build, milliseconds per item (Burst greedy extrusion + mesh upload)\n");
+            report.AppendLine("| Item Resolution | Solid Pixels | Greedy Verts | Naive Cube Verts | Burst Build (ms) |");
+            report.AppendLine("| --- | --- | --- | --- | --- |");
+
+            int[] sizes = { 16, 32, 64 };
+            for (int sizeIndex = 0; sizeIndex < sizes.Length; sizeIndex++)
+            {
+                int size = sizes[sizeIndex];
+                var pixels = new NativeArray<Color32>(size * size, Allocator.Persistent);
+                var mesh = new Mesh();
+                using (var workspace = new ItemMeshWorkspace(size * size))
+                {
+                    try
+                    {
+                        int solidPixels = 0;
+                        int half = size / 2;
+                        for (int y = 0; y < size; y++)
+                        {
+                            for (int x = 0; x < size; x++)
+                            {
+                                bool isBlade = math.abs(x - y) <= math.max(1, size / 8) && x >= size / 4 && y >= size / 4;
+                                bool isGuard = math.abs((x + y) - (size * 5 / 8)) <= math.max(1, size / 16) && x < half && y < half;
+                                bool isSolid = isBlade || isGuard;
+                                if (isSolid)
+                                {
+                                    solidPixels++;
+                                }
+                                pixels[y * size + x] = isSolid ? new Color32(80, 220, 230, 255) : new Color32(0, 0, 0, 0);
+                            }
+                        }
+
+                        var settings = ItemBuildSettings.Default;
+                        settings.ShouldMarkNoLongerReadable = false;
+                        var rect = new RectInt(0, 0, size, size);
+
+                        for (int warmup = 0; warmup < 5; warmup++)
+                        {
+                            workspace.BuildInto(pixels, size, size, rect, mesh, settings);
+                        }
+
+                        long start = Stopwatch.GetTimestamp();
+                        for (int runIndex = 0; runIndex < Runs; runIndex++)
+                        {
+                            workspace.BuildInto(pixels, size, size, rect, mesh, settings);
+                        }
+                        double ms = MillisecondsSince(start) / Runs;
+                        report.AppendLine($"| {size}x{size} | {solidPixels} | {mesh.vertexCount} | {solidPixels * 24} | {ms:0.000} |");
+                    }
+                    finally
+                    {
+                        pixels.Dispose();
+                        Object.DestroyImmediate(mesh);
+                    }
+                }
+            }
+            Debug.Log(report.ToString());
+        }
+
+        [Test]
+        public void CloudBuilds()
+        {
+            Texture2D pattern = AssetDatabase.LoadAssetAtPath<Texture2D>("Packages/com.reromanlee.blockymesher/Runtime/Clouds/Textures/CloudPattern.png");
+            Assert.That(pattern, Is.Not.Null);
+
+            var report = new StringBuilder("Sliding-window sky cloud rebuild, milliseconds per cell crossing (Burst greedy + mesh upload)\n");
+            report.AppendLine("| Mode | View Radius (cells) | Verts | Tris | Burst Rebuild (ms) |");
+            report.AppendLine("| --- | --- | --- | --- | --- |");
+
+            CloudRenderMode[] modes = { CloudRenderMode.Volumetric, CloudRenderMode.Flat };
+            int[] radii = { 16, 24, 32 };
+
+            using (CloudPatternMask mask = CloudPatternMask.FromTexture(pattern))
+            using (var workspace = new CloudMeshWorkspace(32))
+            {
+                var mesh = new Mesh();
+                mesh.MarkDynamic();
+                try
+                {
+                    for (int modeIndex = 0; modeIndex < modes.Length; modeIndex++)
+                    {
+                        for (int radiusIndex = 0; radiusIndex < radii.Length; radiusIndex++)
+                        {
+                            var settings = CloudSettings.Default;
+                            settings.RenderMode = modes[modeIndex];
+                            settings.ViewRadiusCells = radii[radiusIndex];
+
+                            for (int warmup = 0; warmup < 5; warmup++)
+                            {
+                                workspace.BuildInto(mask, warmup, 0, mesh, settings);
+                            }
+
+                            long start = Stopwatch.GetTimestamp();
+                            for (int runIndex = 0; runIndex < Runs; runIndex++)
+                            {
+                                workspace.BuildInto(mask, runIndex, runIndex / 2, mesh, settings);
+                            }
+                            double ms = MillisecondsSince(start) / Runs;
+                            int tris = (int)(mesh.GetIndexCount(0) / 3u);
+                            report.AppendLine($"| {modes[modeIndex]} | {radii[radiusIndex]} | {mesh.vertexCount} | {tris} | {ms:0.000} |");
+                        }
+                    }
+                }
+                finally
+                {
+                    Object.DestroyImmediate(mesh);
+                }
+            }
+            Debug.Log(report.ToString());
         }
 
         private static int PopulateScenario(BuildHarness world, string name)

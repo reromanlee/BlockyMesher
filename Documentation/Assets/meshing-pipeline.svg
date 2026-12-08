@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 720" width="1280" height="720" role="img">
-  <title>BlockyMesher 2.0 Meshing Pipeline</title>
-  <desc>Left-to-right Burst and WebGL frame-budgeted meshing pipeline showing direct 64 KB neighborhood snapshot copy, LightJob branching into hybrid greedy MeshJob and bitmask CollisionJobs, GPU and PhysX presentation, and bounded pool reuse.</desc>
+  <title>BlockyMesher 3.0 Meshing Pipeline</title>
+  <desc>Left-to-right Burst, WebGL2, and Android frame-budgeted meshing pipeline showing direct 64 KB neighborhood snapshot copy, LightJob branching into hybrid greedy MeshJob and bitmask CollisionJobs, GPU and PhysX presentation, and bounded SectionPresenter reuse with immediate Hide VRAM release.</desc>
 
   <defs>
     <pattern id="dot-grid" width="24" height="24" patternUnits="userSpaceOnUse">
@@ -28,8 +28,8 @@
   <rect x="0" y="0" width="1280" height="720" rx="12" fill="#F8FAFC" stroke="#CBD5E1" stroke-width="1" />
   <rect x="0" y="0" width="1280" height="720" rx="12" fill="url(#dot-grid)" />
 
-  <text x="640" y="64" text-anchor="middle" class="sans title">BlockyMesher 2.0 Meshing Pipeline</text>
-  <text x="640" y="92" text-anchor="middle" class="sans subtitle">Direct 64 KB neighborhood copy, Burst worker DAG, and WebGL frame-budgeted presentation</text>
+  <text x="640" y="64" text-anchor="middle" class="sans title">BlockyMesher 3.0 Meshing Pipeline</text>
+  <text x="640" y="92" text-anchor="middle" class="sans subtitle">Direct 64 KB neighborhood copy, Burst worker DAG, and WebGL2 / Android frame-budgeted presentation</text>
 
   <text x="188" y="148" text-anchor="middle" class="mono lane">01 / MAIN THREAD SNAPSHOT</text>
   <text x="1064" y="148" text-anchor="middle" class="mono lane">03 / GPU &amp; PHYSICS PRESENT</text>
@@ -54,7 +54,7 @@
   <line x1="1064" y1="432" x2="1064" y2="460" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)" />
 
   <path d="M 1064 568 L 1064 636 Q 1064 644 1056 644 L 196 644 Q 188 644 188 636 L 188 532" fill="none" stroke="#475569" stroke-width="1.5" stroke-dasharray="5 4" marker-end="url(#arrow)" />
-  <text x="626" y="630" text-anchor="middle" class="mono edge">SectionBuild &amp; Object Pool Reuse (0 B steady-state GC)</text>
+  <text x="626" y="630" text-anchor="middle" class="mono edge">SectionBuild &amp; SectionPresenter Pool Reuse (0 B steady-state GC)</text>
 
   <rect x="56" y="216" width="264" height="128" rx="8" fill="#EFF6FF" stroke="#3B82F6" stroke-width="1.5" />
   <text x="188" y="248" text-anchor="middle" class="sans card-title">BlockStorage + Scheduler</text>
@@ -99,8 +99,8 @@
   <text x="1064" y="410" text-anchor="middle" class="mono pill-emerald">&lt;= FrameBudgetMs | Box Trim</text>
 
   <rect x="904" y="464" width="320" height="104" rx="8" fill="#ECFDF5" stroke="#10B981" stroke-width="1.5" />
-  <text x="1064" y="494" text-anchor="middle" class="sans card-title">Bounded Idle-Trimmed Pools</text>
-  <text x="1064" y="516" text-anchor="middle" class="sans card-sub">SectionBuild &amp; SectionObject reuse</text>
+  <text x="1064" y="494" text-anchor="middle" class="sans card-title">Bounded VRAM-Safe Pools</text>
+  <text x="1064" y="516" text-anchor="middle" class="sans card-sub">SectionPresenter.Hide() frees GPU mesh</text>
   <rect x="924" y="528" width="280" height="28" rx="6" fill="#D1FAE5" stroke="#10B981" stroke-width="1" />
-  <text x="1064" y="546" text-anchor="middle" class="mono pill-emerald">Max 64 objs | Retain 16 idle</text>
+  <text x="1064" y="546" text-anchor="middle" class="mono pill-emerald">Max 64 pooled | Auto-Compact</text>
 </svg>

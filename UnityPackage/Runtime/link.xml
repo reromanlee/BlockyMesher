@@ -1,6 +1,7 @@
 <linker>
   <assembly fullname="reromanlee.BlockyMesher" preserve="nothing">
     <type fullname="reromanlee.BlockyMesher.BlockyItem" preserve="methods" />
+    <type fullname="reromanlee.BlockyMesher.CloudLayer" preserve="methods" />
     <type fullname="reromanlee.BlockyMesher.Rendering.BlockLighting" preserve="methods" />
     <type fullname="reromanlee.BlockyMesher.Common.Lifecycle.UnityMainThread" preserve="methods" />
   </assembly>
