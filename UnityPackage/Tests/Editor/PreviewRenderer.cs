@@ -142,6 +142,21 @@ namespace reromanlee.BlockyMesher.Tests
             streamer.FocusPoints.Add(player.transform);
             streamer.Attach();
 
+            var cloudsObject = new GameObject("Streamed Clouds");
+            _created.Add(cloudsObject);
+            CloudLayer clouds = cloudsObject.AddComponent<CloudLayer>();
+            clouds.CloudPattern = AssetDatabase.LoadAssetAtPath<Texture2D>("Packages/com.reromanlee.blockymesher/Runtime/Clouds/Textures/CloudPattern.png");
+            clouds.FocusTarget = player.transform;
+            clouds.RenderMode = CloudRenderMode.Volumetric;
+            clouds.AltitudeMeters = 90f;
+            clouds.CellSizeMeters = 10f;
+            clouds.ThicknessMeters = 3.5f;
+            clouds.ViewRadiusCells = 24;
+            clouds.Opacity = 0.85f;
+            clouds.DirectionalShading = 1f;
+            clouds.FadeStartFraction = 0.62f;
+            clouds.Step(12f);
+
             try
             {
                 var watch = Stopwatch.StartNew();
@@ -150,14 +165,15 @@ namespace reromanlee.BlockyMesher.Tests
 
                 string folder = Path.GetFullPath("BlockyMesherPreviews");
                 Directory.CreateDirectory(folder);
-                RenderSnapshot(folder, "streamed", new Vector3(8f, 80f, 8f), new Vector3(60f, 45f, 70f));
+                RenderSnapshot(folder, "streamed", new Vector3(8f, 68f, 8f), new Vector3(68f, 62f, 72f));
+                RenderSnapshot(folder, "terrain-clouds", new Vector3(8f, 64f, 8f), new Vector3(68f, 65f, 72f));
 
                 var ground = new Vector3Int(8, landscape.HeightBlocks - 1, 8);
                 while (ground.y > 0 && landscape.GetBlock(ground) == 0)
                 {
                     ground.y--;
                 }
-                RenderSnapshot(folder, "streamed-ground", ground + new Vector3(0.5f, 2.7f, 0.5f), ground + new Vector3(40f, 4f, 25f));
+                RenderSnapshot(folder, "streamed-ground", ground + new Vector3(0.5f, 2.7f, 0.5f), ground + new Vector3(40f, 10f, 25f));
 
                 if (FindCave(landscape, out Vector3Int cave))
                 {
@@ -171,6 +187,128 @@ namespace reromanlee.BlockyMesher.Tests
             {
                 streamer.Detach();
             }
+        }
+
+        [Test]
+        public void RenderItemsShowcase()
+        {
+            if (SystemInfo.graphicsDeviceType == GraphicsDeviceType.Null)
+            {
+                Assert.Ignore("Preview rendering requires a graphics device.");
+            }
+
+            EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
+            RenderSettings.fog = true;
+            RenderSettings.fogMode = FogMode.Linear;
+            RenderSettings.fogColor = Sky;
+            RenderSettings.fogStartDistance = 28f;
+            RenderSettings.fogEndDistance = 85f;
+            BlockLighting.SkyColor = new Color(1f, 0.98f, 0.94f);
+
+            var pedestalObject = new GameObject("Item Pedestal Landscape");
+            _created.Add(pedestalObject);
+            Landscape landscape = pedestalObject.AddComponent<Landscape>();
+            landscape.Registry = CreateRegistry();
+            landscape.SectionsPerColumn = 2;
+            landscape.IsSolidBelowWorld = true;
+
+            using (landscape.BatchEdits())
+            {
+                landscape.Fill(new BoundsInt(-12, 0, -12, 24, 6, 24), Stone);
+                landscape.Fill(new BoundsInt(-12, 6, -12, 24, 2, 24), Dirt);
+                landscape.Fill(new BoundsInt(-12, 8, -12, 24, 1, 24), Grass);
+                // Clean elevated stone gallery plinth
+                landscape.Fill(new BoundsInt(-4, 9, -2, 8, 1, 5), Stone);
+                landscape.Fill(new BoundsInt(-3, 9, -1, 6, 1, 3), Planks);
+                landscape.SetBlock(new Vector3Int(-4, 10, 2), WarmLamp);
+                landscape.SetBlock(new Vector3Int(3, 10, 2), WarmLamp);
+            }
+
+            string sampleTexturesRoot = Path.GetFullPath(Path.Combine("Packages", "com.reromanlee.blockymesher", "Samples~", "ItemShowcase", "Textures"));
+            if (!Directory.Exists(sampleTexturesRoot))
+            {
+                sampleTexturesRoot = Path.GetFullPath(Path.Combine("..", "UnityPackage", "Samples~", "ItemShowcase", "Textures"));
+            }
+
+            Texture2D diamondSword = LoadSampleTexture(Path.Combine(sampleTexturesRoot, "DiamondSword.png"));
+            Texture2D ironPickaxe = LoadSampleTexture(Path.Combine(sampleTexturesRoot, "IronPickaxe.png"));
+            Texture2D torch = LoadSampleTexture(Path.Combine(sampleTexturesRoot, "Torch.png"));
+            Texture2D rubySword32 = LoadSampleTexture(Path.Combine(sampleTexturesRoot, "RubySword32.png"));
+            Texture2D itemAtlas = LoadSampleTexture(Path.Combine(sampleTexturesRoot, "ItemAtlas.png"));
+
+            SpawnPreviewItem("DiamondSword", diamondSword, null, new Vector3(-2.1f, 10.85f, 0.2f), Quaternion.Euler(0f, -26f, 0f), 1.35f, Color.black);
+            SpawnPreviewItem("IronPickaxe", ironPickaxe, null, new Vector3(-0.7f, 10.85f, 0.35f), Quaternion.Euler(0f, 22f, 0f), 1.35f, Color.black);
+            SpawnPreviewItem("Torch", torch, null, new Vector3(0.65f, 10.82f, 0.35f), Quaternion.Euler(0f, -18f, 0f), 1.25f, new Color(1f, 0.72f, 0.3f, 1f));
+            SpawnPreviewItem("RubySword32", rubySword32, null, new Vector3(2.05f, 10.9f, 0.2f), Quaternion.Euler(0f, 28f, 0f), 1.42f, Color.black);
+
+            if (itemAtlas != null && itemAtlas.width >= 32 && itemAtlas.height >= 32)
+            {
+                Sprite emerald = Sprite.Create(itemAtlas, new Rect(0f, 16f, 16f, 16f), new Vector2(0.5f, 0.5f), 16f);
+                Sprite goldIngot = Sprite.Create(itemAtlas, new Rect(16f, 16f, 16f, 16f), new Vector2(0.5f, 0.5f), 16f);
+                Sprite apple = Sprite.Create(itemAtlas, new Rect(0f, 0f, 16f, 16f), new Vector2(0.5f, 0.5f), 16f);
+                Sprite key = Sprite.Create(itemAtlas, new Rect(16f, 0f, 16f, 16f), new Vector2(0.5f, 0.5f), 16f);
+                _created.Add(emerald);
+                _created.Add(goldIngot);
+                _created.Add(apple);
+                _created.Add(key);
+
+                SpawnPreviewItem("Emerald", null, emerald, new Vector3(-1.65f, 11.95f, 1.35f), Quaternion.Euler(0f, -22f, 0f), 0.92f, new Color(0.08f, 0.26f, 0.14f, 1f));
+                SpawnPreviewItem("GoldIngot", null, goldIngot, new Vector3(-0.55f, 11.95f, 1.35f), Quaternion.Euler(0f, 18f, 0f), 0.92f, Color.black);
+                SpawnPreviewItem("Apple", null, apple, new Vector3(0.55f, 11.95f, 1.35f), Quaternion.Euler(0f, -20f, 0f), 0.92f, Color.black);
+                SpawnPreviewItem("CrystalKey", null, key, new Vector3(1.65f, 11.95f, 1.35f), Quaternion.Euler(0f, 24f, 0f), 0.92f, new Color(0.24f, 0.22f, 0.62f, 1f));
+            }
+
+            var cloudsObject = new GameObject("Gallery Clouds");
+            _created.Add(cloudsObject);
+            CloudLayer clouds = cloudsObject.AddComponent<CloudLayer>();
+            clouds.CloudPattern = AssetDatabase.LoadAssetAtPath<Texture2D>("Packages/com.reromanlee.blockymesher/Runtime/Clouds/Textures/CloudPattern.png");
+            clouds.RenderMode = CloudRenderMode.Volumetric;
+            clouds.AltitudeMeters = 32f;
+            clouds.CellSizeMeters = 6f;
+            clouds.ThicknessMeters = 2.2f;
+            clouds.ViewRadiusCells = 20;
+            clouds.Opacity = 0.8f;
+            clouds.Step(4f);
+
+            string folder = Path.GetFullPath("BlockyMesherPreviews");
+            Directory.CreateDirectory(folder);
+            RenderSnapshot(folder, "items", new Vector3(-0.15f, 11.45f, -4.35f), new Vector3(0f, 11.15f, 0.45f), 46f);
+            Debug.Log($"Item showcase preview written to {folder}");
+        }
+
+        private Texture2D LoadSampleTexture(string path)
+        {
+            Assert.That(File.Exists(path), Is.True, $"Expected sample item texture at {path}");
+            byte[] bytes = File.ReadAllBytes(path);
+            var tex = new Texture2D(2, 2, TextureFormat.RGBA32, false)
+            {
+                filterMode = FilterMode.Point,
+                wrapMode = TextureWrapMode.Clamp,
+            };
+            Assert.That(tex.LoadImage(bytes, false), Is.True);
+            tex.Apply(false, false);
+            _created.Add(tex);
+            return tex;
+        }
+
+        private void SpawnPreviewItem(string itemName, Texture2D sourceTexture, Sprite sourceSprite, Vector3 position, Quaternion rotation, float uniformScale, Color blockLight)
+        {
+            var holder = new GameObject(itemName);
+            _created.Add(holder);
+            holder.transform.SetPositionAndRotation(position, rotation);
+            holder.transform.localScale = Vector3.one * uniformScale;
+
+            BlockyItem item = holder.AddComponent<BlockyItem>();
+            if (sourceSprite != null)
+            {
+                item.Sprite = sourceSprite;
+            }
+            else
+            {
+                item.Texture = sourceTexture;
+            }
+            item.BlockLightColor = blockLight;
+            item.DirectionalShading = 0.55f;
         }
 
         private static bool FindCave(Landscape landscape, out Vector3Int cave)
@@ -269,7 +407,7 @@ namespace reromanlee.BlockyMesher.Tests
             return 8 + (int)math.round(2.5f * math.sin(x / 6f) + 2f * math.cos(z / 7f) + math.sin((x + z) / 9f));
         }
 
-        private void RenderSnapshot(string folder, string fileName, Vector3 position, Vector3 target)
+        private void RenderSnapshot(string folder, string fileName, Vector3 position, Vector3 target, float fieldOfView = 60f)
         {
             var cameraObject = new GameObject("Preview Camera");
             _created.Add(cameraObject);
@@ -277,9 +415,9 @@ namespace reromanlee.BlockyMesher.Tests
             camera.transform.SetPositionAndRotation(position, Quaternion.LookRotation(target - position));
             camera.clearFlags = CameraClearFlags.SolidColor;
             camera.backgroundColor = Sky;
-            camera.fieldOfView = 60f;
+            camera.fieldOfView = fieldOfView;
             camera.nearClipPlane = 0.05f;
-            camera.farClipPlane = 300f;
+            camera.farClipPlane = 400f;
 
             var renderTexture = new RenderTexture(1280, 720, 24, RenderTextureFormat.ARGB32);
             var image = new Texture2D(1280, 720, TextureFormat.RGB24, false);
