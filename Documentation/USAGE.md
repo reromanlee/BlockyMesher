@@ -1,53 +1,17 @@
 ### Usage
 
-This guide covers package setup, authoring blocks and patterns, standalone and streamed landscapes, custom Burst generation steps, WebGL deployment, and the bundled samples.
+This guide covers block registry setup, standalone and streamed landscapes, world events, 3D extruded items, animated volumetric sky clouds, custom Burst generation steps, WebGL and Android deployment, and the bundled samples.
 
-### Block registry and texture array setup
+### Block registry and shader controls
 
-1. Pack `16 x 16` (or uniform tile size) block textures into one grid PNG (the samples use a `256 x 256` PNG containing a `16 x 16` grid of `256` layers).
-2. In the PNG Texture Importer, set `Texture Shape` to `2D Array`, configure `Columns` and `Rows` to match the grid, set `Filter Mode` to `Point`, and set `Wrap Mode` to `Repeat` (required by greedy meshing UV tiling).
-3. Create one `BlockDefinition` asset per block type (`Assets > Create > BlockyMesher > Block Definition`). Assign a permanent `id` in `1..65535` (`0` is reserved for air), pick `FaceTextureIndices` per face, and configure `renderPass`, `allowsLight`, `emissionLevel`, `lightColor`, `isCollidable`, and `hidesSameNeighborFaces`. Derive from `BlockDefinition` to attach game-specific metadata.
-4. Create a `BlockRegistry` asset (`Assets > Create > BlockyMesher > Block Registry`), assign `textures`, and list all `BlockDefinition` assets. The inspector surfaces duplicate IDs, out-of-range layers, light-color overflow (`> 16`), and non-`Repeat` texture wrap modes (with a one-click `Fix` button).
+1. Pack uniform block tiles (for example `16 x 16`) into one grid PNG (`256 x 256` for `256` layers).
+2. In Texture Import Settings, set `Texture Shape` to `2D Array`, configure `Columns` and `Rows`, set `Filter Mode` to `Point`, and set `Wrap Mode` to `Repeat` (required by greedy meshing UV tiling).
+3. Create `BlockDefinition` assets (`Assets > Create > BlockyMesher > Block Definition`) with permanent IDs in `1..65535` (`0` is air), per-face texture indices, `renderPass`, `allowsLight`, `emissionLevel`, `lightColor`, `isCollidable`, and `hidesSameNeighborFaces`.
+4. Create a `BlockRegistry` asset (`Assets > Create > BlockyMesher > Block Registry`), assign `textures`, and list all `BlockDefinition` assets. Tune `OcclusionStrength`, `DirectionalShading`, `MinimumLight`, and `AlphaCutoff` directly on `BlockRegistry` (calling `ApplyMaterialSettings()` after runtime edits) or inspect cached pass materials via `GetMaterial(RenderPass)`.
 
-### Standalone landscapes and patterns
+### Standalone landscapes, streaming, and gameplay events
 
-Attach `Landscape` to any `GameObject`, assign `registry`, set `sectionsPerColumn` to the required height (`1` section = `16` blocks), and choose `ColliderMode.Boxes` when the object uses a `Rigidbody`.
-
-```csharp
-using reromanlee.BlockyMesher;
-using reromanlee.BlockyMesher.Contracts;
-using reromanlee.BlockyMesher.Storage;
-using UnityEngine;
-
-public sealed class StructureBuilder : MonoBehaviour
-{
-    [SerializeField] private Landscape landscape;
-    [SerializeField] private BlockDefinition log;
-    [SerializeField] private BlockDefinition planks;
-    [SerializeField] private BlockDefinition lamp;
-
-    private void Start()
-    {
-        using (landscape.BatchEdits())
-        {
-            landscape.Fill(new BoundsInt(0, 0, 0, 9, 1, 6), log);
-            landscape.Fill(new BoundsInt(4, 1, 1, 5, 3, 4), planks);
-            landscape.SetBlock(new Vector3Int(1, 1, 1), lamp);
-        }
-
-        BlockPattern snapshot = landscape.Export(new BoundsInt(0, 0, 0, 9, 4, 6));
-        landscape.Place(snapshot, new Vector3Int(16, 0, 0));
-    }
-}
-```
-
-Assigning a `BlockPattern` asset to `Landscape.Pattern` renders a live Scene view preview outside Play Mode. Save edited blocks to a pattern asset from the `Landscape` inspector (`Save Blocks as Pattern...`) or export at runtime via `Landscape.Export(BoundsInt)`.
-
-### Endless streaming terrain
-
-1. Create a `NoiseTerrainStep` asset (`Assets > Create > BlockyMesher > Generation > Noise Terrain`) and assign `surfaceBlock`, `subsurfaceBlock`, `stoneBlock`, and optional `bedrockBlock`.
-2. Create a `TerrainGenerator` asset (`Assets > Create > BlockyMesher > Terrain Generator`) and add the step to `steps`.
-3. Add `Landscape` and `LandscapeStreamer` to the same `GameObject`. Assign `registry`, enable `isSolidBelowWorld`, assign `generator`, and populate `FocusPoints` (leaving it empty tracks `Camera.main`).
+Attach `Landscape` to any `GameObject`, assign `registry`, set `sectionsPerColumn` (`1` section = `16` blocks), and choose `ColliderMode.Boxes` for `Rigidbody` vessels or `ColliderMode.Mesh` for static terrain. Add `LandscapeStreamer` with a `TerrainGenerator` (for example `NoiseTerrainStep`) for endless worlds.
 
 ```csharp
 using System.IO;
@@ -63,38 +27,127 @@ public sealed class PlayerBlockController : MonoBehaviour
     [SerializeField] private LandscapeStreamer streamer;
     [SerializeField] private BlockDefinition stone;
 
+    private void OnEnable()
+    {
+        landscape.BlockChanged += HandleBlockChanged;
+        streamer.ColumnLoaded += HandleColumnLoaded;
+    }
+
+    private void OnDisable()
+    {
+        landscape.BlockChanged -= HandleBlockChanged;
+        streamer.ColumnLoaded -= HandleColumnLoaded;
+    }
+
     public void Interact(bool isBreaking)
     {
         Ray ray = playerCamera.ViewportPointToRay(new Vector3(0.5f, 0.5f));
-        if (landscape.Raycast(ray, 8f, out BlockHit hit))
+        if (landscape.Raycast(ray, 8f, out BlockHit hit, includeNonCollidable: false))
         {
             if (isBreaking)
             {
-                landscape.SetBlock(hit.Block, 0);
+                landscape.SetBlock(hit.BlockPosition, 0);
             }
             else
             {
-                landscape.SetBlock(hit.Adjacent, stone);
+                landscape.SetBlock(hit.AdjacentPosition, stone);
             }
         }
     }
 
-    public void SaveToStream(Stream output)
+    public Vector3 GetSpawnPoint(int worldX, int worldZ)
     {
-        streamer.SaveEdits(output);
+        int surfaceY = landscape.TryGetSurfaceY(worldX, worldZ, out int y) ? y + 1 : 64;
+        return new Vector3(worldX + 0.5f, surfaceY, worldZ + 0.5f);
     }
 
-    public void LoadFromBytes(byte[] payload)
+    public void SaveToStream(Stream output) => streamer.SaveEdits(output);
+    public void LoadFromBytes(byte[] payload) => streamer.LoadEdits(payload);
+    public void SetNightSky() => BlockLighting.SkyColor = new Color(0.14f, 0.16f, 0.30f);
+
+    private void HandleBlockChanged(Vector3Int position, ushort blockId) { }
+    private void HandleColumnLoaded(Vector2Int columnPosition) { }
+}
+```
+
+### 3D extruded item meshes and Editor baking
+
+Enable `Read/Write Enabled`, `Filter Mode = Point`, `Generate Mip Maps = Off`, and `Compression = None` on pixel-art item textures or sprite sheets. Extrude at runtime via `BlockyItem`, `ItemMeshBuilder`, or a reusable `0 B` `ItemMeshWorkspace`, or bake `.asset` meshes ahead of time in the Editor via `Assets > Create > BlockyMesher > Bake 3D Item Mesh`.
+
+```csharp
+using reromanlee.BlockyMesher;
+using reromanlee.BlockyMesher.Contracts;
+using reromanlee.BlockyMesher.Items;
+using UnityEngine;
+
+public sealed class DroppedItemSpawner : MonoBehaviour
+{
+    [SerializeField] private Sprite itemSprite;
+    [SerializeField] private Mesh optionalPrebakedMesh;
+
+    public BlockyItem SpawnDroppedItem(Vector3 worldPosition, Color caveLight)
     {
-        streamer.LoadEdits(payload);
+        var holder = new GameObject("DroppedItem");
+        holder.transform.position = worldPosition;
+
+        BlockyItem item = holder.AddComponent<BlockyItem>();
+        item.Sprite = itemSprite;
+        item.PrebakedMesh = optionalPrebakedMesh;
+        item.BlockLightColor = caveLight;
+        item.SkyLightLevel = 1f;
+        return item;
     }
 
-    public void SetNightSky()
+    public Mesh BuildProceduralMesh(Texture2D readableTexture)
     {
-        BlockLighting.SkyColor = new Color(0.14f, 0.16f, 0.30f);
+        ItemBuildSettings settings = ItemBuildSettings.Default;
+        settings.PreserveAspectRatio = true;
+        return ItemMeshBuilder.Build(readableTexture, settings);
     }
 }
 ```
+
+1. Default geometry dimensions are `1.0 x 1.0` meters (`W/max(W, H) x H/max(W, H)` when non-square and `PreserveAspectRatio` is enabled) with depth `1.0 / max(W, H)` (`1/16` for `16x16`, `1/32` for `32x32`, `1/64` for `64x64`).
+2. `BlockyItem` shares one GPU-instanced material per `(Texture2D, Shader)` pair so hundreds of dropped items drawn from one sprite atlas batch cleanly while keeping distinct `TintColor`, `BlockLightColor`, and `SkyLightLevel` via `MaterialPropertyBlock`.
+3. Assigning a prebaked `Mesh` from `ItemMeshBaker` skips runtime pixel reads entirely so shipped textures no longer need `Read/Write Enabled`.
+
+### Animated volumetric sky clouds
+
+Attach `CloudLayer` (`Add Component > BlockyMesher > Cloud Layer`) to an empty `GameObject`. In the Editor, `CloudLayer` automatically assigns the bundled seamless `256 x 256` `CloudPattern.png` and `CloudShader.shader`.
+
+```csharp
+using reromanlee.BlockyMesher;
+using reromanlee.BlockyMesher.Contracts;
+using UnityEngine;
+
+public sealed class SkyController : MonoBehaviour
+{
+    [SerializeField] private CloudLayer clouds;
+    [SerializeField] private Transform playerTransform;
+
+    private void Start()
+    {
+        clouds.FocusTarget = playerTransform;
+        clouds.RenderMode = CloudRenderMode.Volumetric;
+        clouds.AltitudeMeters = 118f;
+        clouds.CellSizeMeters = 12f;
+        clouds.ThicknessMeters = 4f;
+        clouds.ViewRadiusCells = 24;
+        clouds.DriftSpeedMetersPerSecond = new Vector2(1.6f, 0.25f);
+        clouds.Opacity = 0.8f;
+    }
+
+    public void SetLowEndMobileQuality()
+    {
+        clouds.RenderMode = CloudRenderMode.Flat;
+        clouds.ViewRadiusCells = 16;
+    }
+}
+```
+
+1. `CloudLayer` translates smoothly every frame (`0 B` GC) and rebuilds its circular greedy mesh in Burst only when crossing a cloud-cell boundary.
+2. `CloudShader.shader` reads `_BlockySkyColor` automatically, so updating `BlockLighting.SkyColor` tints terrain, 3D items, and volumetric clouds in lockstep.
+3. Custom cloud textures must have `Read/Write Enabled` and `Wrap Mode = Repeat`; transparent RGBA patterns threshold alpha while opaque grayscale masks threshold luminance automatically.
 
 ### Custom generation steps
 
@@ -152,7 +205,7 @@ public sealed class SeaLevelStep : GenerationStep
 }
 ```
 
-### WebGL configuration
+### WebGL and Android deployment
 
 1. Single-threaded WebGL works out of the box: `JobsUtility.JobWorkerCount == 0` routes Burst jobs onto the main thread bounded by `Landscape.FrameBudgetMilliseconds` (`4 ms` default) with `0 B` steady-state managed allocations per frame.
 2. Multithreaded WebGL (Unity `6.4+`): enable `Enable Native C/C++ Multithreading` under `Player Settings > Publishing Settings` and serve responses with Cross-Origin Isolation headers:
@@ -163,25 +216,29 @@ Cross-Origin-Embedder-Policy: require-corp
 Cross-Origin-Resource-Policy: cross-origin
 ```
 
-3. Tune `Landscape.MaxConcurrentBuilds` and `LandscapeStreamer.MaxConcurrentGenerations` (`0` = automatic worker scaling) to cap transient native work buffers on memory-constrained mobile browsers.
-4. Keep `BlockRegistry` textures on `TextureWrapMode.Repeat` when `Landscape.IsGreedyMeshingEnabled` is enabled, or disable `IsGreedyMeshingEnabled` if using clamped atlas layers.
+3. Android (`ARM64` IL2CPP): target `ScriptingImplementation.IL2CPP` with `AndroidArchitecture.ARM64` and `OpenGLES3` or `Vulkan` graphics APIs. `BlockShader.shader` samples mipmap-free `BlockOcclusion.png` at explicit mip `0` for Adreno/Mali stability, and `Runtime/link.xml` preserves runtime hooks under aggressive managed code stripping.
+4. Memory tuning on mobile browsers and low-RAM Android devices: cap `Landscape.MaxConcurrentBuilds` and `LandscapeStreamer.MaxConcurrentGenerations`, use `CloudRenderMode.Flat` when targeting sub-2 GB devices, and prebake static item meshes with `ItemMeshBaker`.
 
 ### Samples and API reference
 
-Import `Infinite Terrain` and `Raft` from `Package Manager > BlockyMesher > Samples`. Both samples compile with either `com.unity.inputsystem` (activated automatically via `BLOCKY_MESHER_INPUT_SYSTEM` `versionDefines`) or legacy `UnityEngine.Input`.
+Import `Infinite Terrain`, `Raft`, and `Item Showcase` from `Package Manager > BlockyMesher > Samples`. All three samples work with both `com.unity.inputsystem` (activated automatically via optional `InputSystem/` subfolder `.asmdef` bridges) and Legacy Input Manager.
 
-1. `InfiniteTerrain`: fly camera (`WASD`, `Space`/`Ctrl`, `Shift`), break (`LMB`), place (`RMB`), hotbar (`1..9` or wheel), save/load edits (`F5`/`F9`), day/night toggle (`T`), and metrics overlay (`F1`).
+1. `InfiniteTerrain`: fly camera (`WASD`, `Space`/`Ctrl`, `Shift`), break (`LMB`), place (`RMB`), hotbar (`1..9` or wheel), save/load edits (`F5`/`F9`), day/night toggle (`T`), animated volumetric `CloudLayer`, and metrics overlay (`F1`).
 2. `Raft`: standalone `Rigidbody` landscape with `ColliderMode.Boxes` and buoyancy; remove (`LMB`), add (`RMB`), orbit (`Alt + drag` or `MMB`), save pattern (`S`), and launch copy (`Space`).
+3. `ItemShowcase`: `16x16` and `32x32` 3D extruded items plus `4` shared-material atlas sprites; orbit (`drag`), zoom (`scroll`), pause spin (`Space`), day/night torch glow (`L`), and directional shading (`Q`/`E`).
 
 | Type | Namespace | Responsibility |
 | --- | --- | --- |
-| `Landscape` | `reromanlee.BlockyMesher` | Storage ownership, edits (`GetBlock`, `SetBlock`, `Fill`, `Place`, `Export`, `Clear`, `BatchEdits`), `Raycast`, `ShowCrack`/`HideCrack`, `CompleteRebuilds`, `GetMetrics` |
-| `LandscapeStreamer` | `reromanlee.BlockyMesher` | Endless streaming (`FocusPoints`, `ViewRadiusColumns`, `PhysicsRadiusColumns`, `MaxConcurrentGenerations`, `IsLoaded`, `SaveEdits`, `LoadEdits`, `ClearEdits`) |
-| `LandscapeMetricsOverlay` | `reromanlee.BlockyMesher` | Runtime on-screen metrics readout (`IsVisible`, `RefreshIntervalSeconds`) |
-| `BlockDefinition`, `BlockRegistry` | `Contracts`, `Blocks` | Block metadata assets, texture/occlusion/crack arrays, validation, shared pass materials |
+| `Landscape` | `reromanlee.BlockyMesher` | Storage ownership, edits (`GetBlock`, `SetBlock`, `Fill`, `Place`, `Export`, `Clear`, `BatchEdits`), `BlockChanged`, `AreaChanged`, `TryGetSurfaceY`, filtered `Raycast`, `ShowCrack`/`HideCrack`, `GetMetrics` |
+| `LandscapeStreamer` | `reromanlee.BlockyMesher` | Endless streaming (`FocusPoints`, `ViewRadiusColumns`, `PhysicsRadiusColumns`, `ColumnLoaded`, `ColumnUnloading`, `SaveEdits`, `LoadEdits`, `ClearEdits`) |
+| `BlockyItem` | `reromanlee.BlockyMesher` | Instanced 3D extruded pixel item component (`Sprite`, `Texture`, `PrebakedMesh`, `TintColor`, `BlockLightColor`, `SkyLightLevel`, `DirectionalShading`) |
+| `CloudLayer` | `reromanlee.BlockyMesher` | Infinite animated sky cloud layer (`RenderMode`, `AltitudeMeters`, `CellSizeMeters`, `ThicknessMeters`, `ViewRadiusCells`, `DriftSpeedMetersPerSecond`, `Step`, `SetPatternMask`) |
+| `ItemMeshBuilder`, `ItemMeshWorkspace` | `Items` | Burst greedy 3D item extrusion (`Build`, `BuildInto`, `0 B` steady-state workspace) |
+| `CloudPatternMask`, `CloudMeshWorkspace` | `Clouds` | Seamless periodic cloud mask and `0 B` Burst sliding-window cloud mesher |
+| `BlockDefinition`, `BlockRegistry` | `Contracts`, `Blocks` | Block metadata assets, texture/occlusion/crack arrays, validation, shader controls (`OcclusionStrength`, `DirectionalShading`, `MinimumLight`, `AlphaCutoff`, `GetMaterial`) |
 | `BlockPattern` | `Storage` | Bit-packed 3D block asset (`Create`, `GetBlock`, `CopyTo`, `GetBlocks`) |
 | `TerrainGenerator`, `GenerationStep`, `NoiseTerrainStep` | `Generation` | Deterministic Burst column generation chain |
-| `BlockLighting` | `Rendering` | Global `SkyColor` shared across all landscapes |
-| `LandscapeMetrics` | `Contracts` | Memory, mesh, throughput, and main-thread timing snapshot (`FormatTo`) |
+| `BlockLighting` | `Rendering` | Global `SkyColor` shared across terrain, 3D items, and sky clouds |
+| `LandscapeMetricsOverlay`, `LandscapeMetrics` | Root, `Contracts` | Runtime on-screen metrics readout and snapshot struct |
 
 Detailed about internals and meshing architecture - see [ARCHITECTURE.md](ARCHITECTURE.md). Detailed about automated testing and release workflows - see [CI.md](CI.md).

@@ -148,14 +148,14 @@ namespace reromanlee.BlockyMesher.Tests
             clouds.CloudPattern = AssetDatabase.LoadAssetAtPath<Texture2D>("Packages/com.reromanlee.blockymesher/Runtime/Clouds/Textures/CloudPattern.png");
             clouds.FocusTarget = player.transform;
             clouds.RenderMode = CloudRenderMode.Volumetric;
-            clouds.AltitudeMeters = 90f;
-            clouds.CellSizeMeters = 10f;
-            clouds.ThicknessMeters = 3.5f;
-            clouds.ViewRadiusCells = 24;
+            clouds.AltitudeMeters = 84f;
+            clouds.CellSizeMeters = 6.5f;
+            clouds.ThicknessMeters = 2.6f;
+            clouds.ViewRadiusCells = 30;
             clouds.Opacity = 0.85f;
             clouds.DirectionalShading = 1f;
-            clouds.FadeStartFraction = 0.62f;
-            clouds.Step(12f);
+            clouds.FadeStartFraction = 0.65f;
+            clouds.Step(92f);
 
             try
             {
@@ -165,8 +165,8 @@ namespace reromanlee.BlockyMesher.Tests
 
                 string folder = Path.GetFullPath("BlockyMesherPreviews");
                 Directory.CreateDirectory(folder);
-                RenderSnapshot(folder, "streamed", new Vector3(8f, 68f, 8f), new Vector3(68f, 62f, 72f));
-                RenderSnapshot(folder, "terrain-clouds", new Vector3(8f, 64f, 8f), new Vector3(68f, 65f, 72f));
+                RenderSnapshot(folder, "streamed", new Vector3(8f, 70f, 8f), new Vector3(68f, 54f, 72f));
+                RenderSnapshot(folder, "terrain-clouds", new Vector3(6f, 62f, 6f), new Vector3(66f, 59f, 70f), 60f);
 
                 var ground = new Vector3Int(8, landscape.HeightBlocks - 1, 8);
                 while (ground.y > 0 && landscape.GetBlock(ground) == 0)
@@ -218,10 +218,10 @@ namespace reromanlee.BlockyMesher.Tests
                 landscape.Fill(new BoundsInt(-12, 6, -12, 24, 2, 24), Dirt);
                 landscape.Fill(new BoundsInt(-12, 8, -12, 24, 1, 24), Grass);
                 // Clean elevated stone gallery plinth
-                landscape.Fill(new BoundsInt(-4, 9, -2, 8, 1, 5), Stone);
-                landscape.Fill(new BoundsInt(-3, 9, -1, 6, 1, 3), Planks);
-                landscape.SetBlock(new Vector3Int(-4, 10, 2), WarmLamp);
-                landscape.SetBlock(new Vector3Int(3, 10, 2), WarmLamp);
+                landscape.Fill(new BoundsInt(-5, 9, -2, 10, 1, 5), Stone);
+                landscape.Fill(new BoundsInt(-4, 9, -1, 8, 1, 3), Planks);
+                landscape.SetBlock(new Vector3Int(-5, 10, 2), WarmLamp);
+                landscape.SetBlock(new Vector3Int(4, 10, 2), WarmLamp);
             }
 
             string sampleTexturesRoot = Path.GetFullPath(Path.Combine("Packages", "com.reromanlee.blockymesher", "Samples~", "ItemShowcase", "Textures"));
@@ -272,7 +272,7 @@ namespace reromanlee.BlockyMesher.Tests
 
             string folder = Path.GetFullPath("BlockyMesherPreviews");
             Directory.CreateDirectory(folder);
-            RenderSnapshot(folder, "items", new Vector3(-0.15f, 11.45f, -4.35f), new Vector3(0f, 11.15f, 0.45f), 46f);
+            RenderSnapshot(folder, "items", new Vector3(-0.05f, 11.45f, -5.65f), new Vector3(0f, 11.2f, 0.45f), 46f);
             Debug.Log($"Item showcase preview written to {folder}");
         }
 

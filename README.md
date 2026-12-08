@@ -1,26 +1,26 @@
 ### About BlockyMesher
 
-Data-oriented voxel meshing and streaming package for Unity 2022.3 LTS through Unity 6+, engineered on Jobs and Burst for standalone block objects and infinite worlds on WebGL and desktop.
+Data-oriented voxel engine for Unity 2022.3 LTS through Unity 6+, built on Jobs and Burst for streaming cubic worlds, 3D extruded items, and volumetric sky clouds on WebGL and Android.
 
-![Endless terrain with caves](Documentation/Assets/terrain.jpg)
+![Endless terrain with caves and volumetric sky clouds](Documentation/Assets/terrain.jpg)
 
-![Colored light, ambient occlusion, and standalone raft](Documentation/Assets/blockymesher-collage.png)
+![Colored light, 3D extruded items, and standalone raft](Documentation/Assets/blockymesher-collage.png)
 
-Attach `Landscape` to any `GameObject` for moving or rotating block structures such as rafts and vehicles, or add `LandscapeStreamer` for endless procedural terrain. Generation, lighting, meshing, and colliders run in Burst jobs on worker threads or inside a main-thread time budget when threads are unavailable.
+Attach `Landscape` to any `GameObject` for moving block structures such as rafts and vehicles, add `LandscapeStreamer` for endless procedural terrain, drop `BlockyItem` onto objects for greedy-extruded 3D pixel items, and add `CloudLayer` for infinite cell-snapped volumetric sky clouds. Generation, lighting, meshing, colliders, items, and clouds execute in Burst jobs on worker threads or inside a main-thread frame budget on single-threaded WebGL.
 
-Version `2.0.0` removes the URP package lock via dual URP and Built-in RP shaders, adds lossless hybrid greedy meshing inside `12`-byte vertices, replaces `27`-section gather copies with direct `64 KB` neighborhood slicing, and guarantees `0 B` steady-state managed allocations per frame.
+Version `3.0.0` adds Burst greedy 3D item meshing (`1 x 1 x 1/N`, `0` alpha-clip overdraw, Editor mesh baker), animated volumetric and flat sky clouds (`0 B` GC drift, two-pass depth prepass with zero double-blending), gameplay world events and `BlockRegistry` shader controls, immediate `SectionPresenter.Hide()` VRAM release, automatic section compaction, stationary scan skipping, explicit mip-`0` GLES3/WebGL2 AO sampling, and Android `ARM64` IL2CPP verification.
 
 ### Features
 
-1. Standalone objects and endless streaming.
-2. Lossless hybrid greedy meshing.
-3. `12`-byte vertices and `64 KB` gather copy.
-4. Smooth skylight and `16`-color block light.
-5. `256`-tile prebaked ambient occlusion.
-6. Dual URP and Built-in RP shaders.
-7. Budgeted single-threaded WebGL execution.
-8. CRC-32 framed binary edit persistence.
-9. Merged mesh and box colliders.
+1. Standalone block structures and endless streaming terrain with public world events.
+2. Lossless hybrid greedy meshing inside `12`-byte vertices with `64 KB` neighborhood copy.
+3. Burst greedy-merged 3D extruded item meshes (`16x16`, `32x32`, `64x64`, sprites) and Editor baker.
+4. Animated infinite volumetric and flat sky clouds with two-pass depth prepass and radial horizon fade.
+5. Smooth skylight, `16`-color block light, and `256`-tile mip-`0` prebaked ambient occlusion.
+6. Dual URP and Built-in RP shaders (`#pragma target 3.5`) synced via global `_BlockySkyColor`.
+7. Budgeted WebGL2 and Android `ARM64` execution with `0 B` steady-state managed allocations.
+8. CRC-32 framed binary edit persistence, auto-compacting storage, and immediate VRAM release.
+9. Merged mesh and box colliders with collidable-only raycast filtering.
 
 ![BlockyMesher overview](Documentation/Assets/blockymesher-overview.svg)
 
@@ -28,9 +28,9 @@ Detailed about features - see [FEATURES.md](Documentation/FEATURES.md). Detailed
 
 ### Performance
 
-Measured in Unity `6000.5.11f1` on an Intel Core i7-12700K (`19` worker threads): section builds complete in `0.078..0.206 ms` parallel (`0.338..1.371 ms` single-threaded Burst) using `225 KB` of native working memory per build (`49.5%` smaller than `1.0.0`). Lossless greedy meshing cuts flat room vertices by `97.3%` (`56` vs `2,096`) and worst-case checkerboard builds run `3.1x` faster (`0.206 ms`).
+Measured in Unity `6000.5.11f1` (`19` worker threads): section builds finish in `0.073..0.615 ms` parallel (`0.345..1.717 ms` single-threaded Burst) using `225 KB` of native work memory, cutting flat room vertices by `97.3%` (`56` vs `2,096`). Endless hills at view radius `8` (`293` columns, `309` draw calls, `181.8k` triangles) stream in `96 ms` and hold `4.12 MB` of blocks plus `5.20 MB` of GPU-only meshes (`0 B` CPU copy).
 
-Streaming endless hills (`256` blocks tall) at view radius `8` holds `293` columns (`181.8k` triangles, `309` draw calls) in `4.12 MB` of blocks and `5.20 MB` of GPU-only meshes (`0 B` CPU copy). In Play Mode at view radius `6` (`4 ms` budget, flying `20` blocks/s), steady-state streaming averages `0.06 ms/frame` with `0 B` managed GC allocation on both `19` workers and single-threaded WebGL (`0` workers).
+3D extruded items build in `0.006 ms` (`16x16`, `81.2%` fewer vertices than naive cubes), `0.016 ms` (`32x32`, `88.0%` fewer), and `0.048 ms` (`64x64`, `93.5%` fewer) with `0 B` steady-state workspace allocation. Sky clouds translate smoothly every frame (`0 B` GC, `0` remeshes on `99%` of frames) and rebuild on cell crossings in `0.030..0.096 ms` (`Volumetric`, `312..968` tris) or `0.012..0.033 ms` (`Flat`, `60..200` tris).
 
 Detailed about performance - see [PERFORMANCE.md](Documentation/PERFORMANCE.md).
 
@@ -43,9 +43,9 @@ Detailed about performance - see [PERFORMANCE.md](Documentation/PERFORMANCE.md).
 
 ### Limitations
 
-1. Greedy meshing requires `TextureWrapMode.Repeat` on the block `Texture2DArray` (`Landscape.IsGreedyMeshingEnabled` can disable merging per landscape).
+1. Greedy terrain meshing requires `TextureWrapMode.Repeat` on the block `Texture2DArray` (`Landscape.IsGreedyMeshingEnabled` can disable merging per landscape).
 2. Up to `256` block texture layers and `16` distinct emitted light colors per `BlockRegistry`.
-3. `EditJournal` binary format `v2` (`"BMED"` + CRC-32) is incompatible with `1.0.0` unframed edit blobs.
+3. Runtime `ItemMeshBuilder` and `CloudLayer` texture inputs require `Read/Write Enabled` in Texture Import Settings (prebaked item meshes via `ItemMeshBaker` remove runtime texture reads).
 4. PhysX mesh collider cooking executes on the main thread within the frame budget on single-threaded WebGL (`ColliderMode.Boxes` requires no cooking).
 
 ### How to install
@@ -55,33 +55,7 @@ Detailed about performance - see [PERFORMANCE.md](Documentation/PERFORMANCE.md).
 
 ### How to use
 
-Create `BlockDefinition` assets (`id` in `1..65535`), assign them plus a `Repeat`-wrapped `Texture2DArray` to a `BlockRegistry`, and attach `Landscape` to a `GameObject` to edit blocks or stamp `BlockPattern` assets.
-
-```csharp
-using reromanlee.BlockyMesher;
-using reromanlee.BlockyMesher.Contracts;
-using UnityEngine;
-
-public sealed class RaftBuilder : MonoBehaviour
-{
-    [SerializeField] private Landscape raft;
-    [SerializeField] private BlockDefinition log;
-    [SerializeField] private BlockDefinition planks;
-    [SerializeField] private BlockDefinition lamp;
-
-    private void Start()
-    {
-        using (raft.BatchEdits())
-        {
-            raft.Fill(new BoundsInt(0, 0, 0, 9, 1, 6), log);
-            raft.Fill(new BoundsInt(4, 1, 1, 5, 3, 4), planks);
-            raft.SetBlock(new Vector3Int(1, 1, 1), lamp);
-        }
-    }
-}
-```
-
-Add `LandscapeStreamer` with a `TerrainGenerator` (for example `NoiseTerrainStep`) for endless terrain, raycast blocks directly against storage, persist diffs with `SaveEdits`/`LoadEdits`, and animate day/night cycles via `BlockLighting.SkyColor` with `0` mesh rebuilds.
+Attach `Landscape` and `LandscapeStreamer` for endless terrain, raycast skipping fluids (`includeNonCollidable: false`), subscribe to world events, and animate day/night cycles via `BlockLighting.SkyColor` across terrain, items, and clouds with `0` mesh rebuilds.
 
 ```csharp
 using reromanlee.BlockyMesher;
@@ -89,15 +63,34 @@ using reromanlee.BlockyMesher.Contracts;
 using reromanlee.BlockyMesher.Rendering;
 using UnityEngine;
 
+landscape.BlockChanged += (position, blockId) => { /* react to edits */ };
 Ray ray = playerCamera.ViewportPointToRay(new Vector3(0.5f, 0.5f));
-if (landscape.Raycast(ray, 8f, out BlockHit hit))
+if (landscape.Raycast(ray, 8f, out BlockHit hit, includeNonCollidable: false))
 {
     landscape.SetBlock(isBreaking ? hit.BlockPosition : hit.AdjacentPosition, isBreaking ? (ushort)0 : (ushort)stone.id);
 }
 
-byte[] saved = streamer.SaveEdits();
-streamer.LoadEdits(saved);
 BlockLighting.SkyColor = new Color(0.14f, 0.16f, 0.30f);
+```
+
+Extrude 2D pixel art into `1 x 1 x (1 / max(W, H))` opaque 3D items via `BlockyItem` or `ItemMeshBuilder`, and add `CloudLayer` for infinite animated volumetric sky clouds:
+
+```csharp
+using reromanlee.BlockyMesher;
+using reromanlee.BlockyMesher.Contracts;
+using reromanlee.BlockyMesher.Items;
+using UnityEngine;
+
+Mesh swordMesh = ItemMeshBuilder.Build(swordTexture, ItemBuildSettings.Default);
+
+BlockyItem item = itemObject.AddComponent<BlockyItem>();
+item.Sprite = atlasSprite;
+item.BlockLightColor = new Color(1f, 0.72f, 0.32f, 1f);
+
+CloudLayer clouds = skyObject.AddComponent<CloudLayer>();
+clouds.RenderMode = CloudRenderMode.Volumetric;
+clouds.AltitudeMeters = 118f;
+clouds.DriftSpeedMetersPerSecond = new Vector2(1.6f, 0f);
 ```
 
 Detailed about usage - see [USAGE.md](Documentation/USAGE.md).

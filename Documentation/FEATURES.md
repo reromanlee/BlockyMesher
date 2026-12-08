@@ -1,32 +1,38 @@
 ### Features
 
-`BlockyMesher` is a data-oriented voxel meshing and streaming package for Unity `2022.3` LTS through Unity `6+`, engineered for single-threaded and multithreaded WebGL as well as mobile, desktop, and headless servers.
+`BlockyMesher` `3.0.0` is a data-oriented voxel engine for Unity `2022.3` LTS through Unity `6+`, engineered for WebGL2, Android (`ARM64` IL2CPP), desktop, and headless servers across URP and Built-in RP.
 
 ### Standalone and streamed landscapes
 
 1. Standalone block objects (`Landscape`): attach to any `GameObject` to build moving or rotating structures (rafts, vehicles, destructible props) using the object's transform and floating-origin shifts.
-2. Endless streaming terrain (`LandscapeStreamer`): loads columns nearest-first and camera-forward around arbitrary `FocusPoints` (defaulting to `Camera.main`), unloads distant columns with load/unload hysteresis (`viewRadiusColumns + 1.5` vs `+ 2.5`), and skips candidate rescans while focus columns remain stationary.
-3. Deterministic generation pipeline (`TerrainGenerator`, `GenerationStep`, `NoiseTerrainStep`): chains Burst-compiled `IJob` steps per `16 x H x 16` column (`H = sectionsPerColumn * 16`, `1..64` sections tall), feeding each step the output of previous steps before running `ColumnSummaryJob`.
+2. Public gameplay events and surface queries: subscribe to `Landscape.BlockChanged`, `Landscape.AreaChanged`, `LandscapeStreamer.ColumnLoaded`, and `LandscapeStreamer.ColumnUnloading`; query highest solid block via `Landscape.TryGetSurfaceY(x, z, out surfaceY)`; and filter fluids or grass out of mining casts with `Landscape.Raycast(ray, maxDistance, out hit, includeNonCollidable: false)`.
+3. Endless streaming terrain (`LandscapeStreamer`): loads columns nearest-first and camera-forward around `FocusPoints` (defaulting to `Camera.main`), unloads distant columns with squared-distance hysteresis (`viewRadiusColumns + 1.5` vs `+ 2.5`), and skips candidate rescans while focus positions and storage revisions remain stationary (`0 B` GC).
+4. Deterministic generation pipeline (`TerrainGenerator`, `GenerationStep`, `NoiseTerrainStep`): chains Burst-compiled `IJob` steps per `16 x H x 16` column (`H = sectionsPerColumn * 16`, `1..64` sections tall), feeding each step the output of previous steps before running `ColumnSummaryJob`.
 
-### Lossless hybrid greedy meshing and compact buffers
+### Lossless hybrid greedy meshing and mobile VRAM hygiene
 
-1. Lossless hybrid greedy meshing (`Landscape.IsGreedyMeshingEnabled`): merges adjacent coplanar faces that share `Occlusion == 0`, render pass, block texture layer, and identical four-corner skylight and colored block light. Occluded corners and smooth light gradients remain per-block, preserving identical shading while reducing vertex counts by `40%..97%` on flat surfaces, hills, and rooms.
-2. `12`-byte `SectionVertex`: packs integer section coordinates (`X`, `Y`, `Z`), `CornerAndFace` (`2`-bit corner, `3`-bit face direction, `1`-bit greedy flag), pre-multiplied `Color32` block light, `byte` texture layer (`0..255`), `byte` ambient occlusion case (`0..255`), and `byte` sky light into three `UNorm8x4` GPU attributes.
-3. Compact GPU meshes: uses `16`-bit indices whenever vertex count fits (`<= 65,535`), emits submeshes only for active render passes (`Opaque`, `Cutout`, `Transparent`), computes tight section `Bounds` inside `MeshJob`, and uploads via `Mesh.ApplyAndDisposeWritableMeshData` followed by `UploadMeshData(true)` so no CPU mesh copy remains in RAM.
-4. Direct `64 KB` neighborhood copy: `BlockStorage.CopyNeighborhood` copies only the overlapping `32 x 32 x 32` region directly from up to `27` surrounding sections (`230,428` bytes total per `SectionBuild`), eliminating the `216 KB` staging array and intermediate gather pass.
+1. Lossless hybrid greedy meshing (`Landscape.IsGreedyMeshingEnabled`): merges adjacent coplanar faces that share `Occlusion == 0`, render pass, block texture layer, and identical four-corner skylight and colored block light while keeping occluded corners and smooth gradients exact (`40%..97%` vertex reduction).
+2. `12`-byte `SectionVertex` and `64 KB` gather: packs section coordinates, `CornerAndFace`, colored block light, texture layer, AO case, and skylight into three `UNorm8x4` attributes; `BlockStorage.CopyNeighborhood` copies only the `32 x 32 x 32` halo (`230,428` bytes total per `SectionBuild`).
+3. Immediate VRAM reclaim and auto-compaction: `SectionPresenter.Hide()` destroys non-readable GPU meshes immediately upon pooling, and `BlockStorage.TryCompact` reclaims `8 KB` mixed-section arrays automatically when edits return a section to uniform.
+4. Mobile GLES3 and WebGL2 AO safety: `BlockShader.shader` samples mipmap-free `BlockOcclusion.png` at explicit mip `0` (`SAMPLE_TEXTURE2D_ARRAY_LOD` / `UNITY_SAMPLE_TEX2DARRAY_LOD`) inside the `Occlusion > 0` branch so non-uniform derivatives never corrupt pixels on Adreno or Mali GPUs.
 
-### Lighting, ambient occlusion, and dual-pipeline shaders
+### 3D extruded pixel items
 
-1. Recomputed smooth skylight and colored block light: propagates skylight and up to `16` distinct block light colors (`0..7` attenuation) per `32 x 32 x 32` neighborhood inside Burst `LightJob` using a `64`-entry `LightConnectionTable` (`8` `ulong` words, zero managed arrays) so light never leaks around solid walls and requires `0` persistent light storage.
-2. Zero-rebuild day/night cycle: `BlockLighting.SkyColor` updates `_BlockySkyColor` globally, resetting cleanly on `RuntimeInitializeLoadType.SubsystemRegistration` and Editor load when Domain Reload is disabled.
-3. Prebaked `256`-tile ambient occlusion: `AmbientOcclusionBaker` precomputes a `16 x 16` tile per `8`-neighbor solid configuration into a `Texture2DArray`; the shader skips sampling `_Occlusion` whenever `Occlusion == 0`.
-4. Dual-RP HLSL shaders (`#pragma target 3.5`, `#pragma require 2darray`): `BlockShader.shader` and `CrackShader.shader` include a `UniversalPipeline` SRP-Batcher `SubShader` (`PackageRequirements` for URP `14.0.0+`, including `DepthOnly`) and an automatic Built-in Render Pipeline fallback `SubShader` using `UnityCG.cginc`.
+1. Burst greedy pixel extrusion (`ItemMeshBuilder`, `ItemMeshWorkspace`, `ItemMeshJob`): converts `Texture2D`, `Sprite` (preserving `textureRect` atlas sub-regions), `ReadOnlySpan<Color32>`, or `NativeArray<Color32>` inputs into crisp `1.0 x 1.0 x (1.0 / max(W, H))` opaque meshes (aspect-preserved by default, `1/16` depth at `16x16`, `1/32` at `32x32`, `1/64` at `64x64`).
+2. Zero alpha-clip overdraw and greedy reduction: merges front and back opaque faces into maximal rectangles and perimeter edges into continuous strips mapped to exact texel centers, reducing vertices by `81%..94%` vs naive per-pixel cubes while rendering strictly opaque (`ZWrite On`).
+3. Drop-in `BlockyItem` component and Editor baker: caches one GPU-instanced material per `(Texture2D, Shader)`, drives per-item `TintColor`, `BlockLightColor`, and `SkyLightLevel` via `MaterialPropertyBlock`, syncs automatically with global `_BlockySkyColor`, and pairs with `Assets > Create > BlockyMesher > Bake 3D Item Mesh` (`ItemMeshBaker`) for zero-runtime-extrusion `.asset` meshes.
 
-### Colliders, editing, and persistence
+### Animated volumetric sky clouds
 
-1. Dual collider strategies (`ColliderMode`): `Mesh` merges coplanar collidable faces via `16`-bit slice bitmasks in `CollisionMeshJob` and cooks PhysX meshes in `CookColliderJob` within the frame budget; `Boxes` merges solid volumes into minimal `BoxCollider` AABBs (`BoxMergeJob`) for `Rigidbody`-driven landscapes.
-2. Urgent edits and batching: `SetBlock` rebuilds sections within `2` blocks synchronously via urgent-only `BuildUrgent()` without stalling on background streaming builds; `BatchEdits()`, `Fill`, `Place`, and `Export` amortize `SkyStartY` recomputation and rebuilds across bulk mutations.
-3. Framed `EditJournal` binary persistence (`v2`): records sparse per-section edits (`<= 128` edits) or bit-packed section snapshots (`BlockPaletteCodec`), validates every load against `"BMED"` magic, version, CRC-32 checksum, and strict length bounds, rolls back atomically on corruption, and supports zero-double-copy `SaveEdits(Stream)` and `LoadEdits(ReadOnlySpan<byte>)`.
-4. Authoring and inspection tools: `BlockPattern` bit-packed assets with Scene view preview, cached-column DDA `Landscape.Raycast`, decoupled `CrackOverlay`, `BlockRegistryEditor` validation with one-click `Repeat` wrap-mode fixer, `Window > BlockyMesher > Landscape Stats`, and zero-overhead-when-hidden `LandscapeMetricsOverlay`.
+1. Infinite seamless sliding window (`CloudLayer`, `CloudMeshJob`, `CloudMeshWorkspace`, `CloudPatternMask`): bundles a tileable `256x256` `CloudPattern.png` (or accepts any custom readable RGBA/luminance `Texture2D` or `CloudPatternMask`) wrapped seamlessly across negative and arbitrarily large coordinates via positive modulo.
+2. Zero-allocation smooth drift: translates a single persistent mesh smoothly every frame (`0 B` GC, drift wrapped modulo pattern span for zero float32 precision loss over multi-day uptime) and runs a `< 0.1 ms` Burst greedy remesh only when crossing a cloud-cell boundary.
+3. Artifact-free two-pass shading (`CloudShader.shader`): Pass 1 (`ColorMask 0`, `ZWrite On`, `Cull Off`) pre-populates cloud depth so Pass 2 (`ZWrite Off`, `ZTest LEqual`, `Cull Off`, `Blend SrcAlpha OneMinusSrcAlpha`) renders crisp directional shading, half opacity, smooth radial XZ horizon fade, and `_BlockySkyColor` day/night tinting with zero double-blending from below, inside, or above.
+4. Runtime quality toggle (`CloudRenderMode`): switch cleanly between `Volumetric` (`3D` greedy top/bottom + merged side walls) and `Flat` (single greedy plane) on low-end mobile or WebGL devices.
+
+### Lighting, colliders, persistence, and tooling
+
+1. Public `BlockRegistry` shader tuning: configure `OcclusionStrength`, `DirectionalShading`, `MinimumLight`, and `AlphaCutoff` directly on `BlockRegistry` (or inspect materials via `GetMaterial(RenderPass)`) without modifying package shaders.
+2. Dual collider strategies (`ColliderMode.Mesh` with `16`-bit bitmask merging + budgeted PhysX cooking, or `ColliderMode.Boxes` for `Rigidbody` landscapes).
+3. CRC-32 framed `EditJournal` (`v2`, `"BMED"`, atomic rollback, `SaveEdits(Stream)`, `LoadEdits(ReadOnlySpan<byte>)`), `BlockPattern` Scene preview, `CrackOverlay`, `Window > BlockyMesher > Landscape Metrics`, `LandscapeMetricsOverlay`, `CloudLayerEditor`, and three dual-input samples (`InfiniteTerrain`, `Raft`, `ItemShowcase`).
 
 Detailed about architecture and pipeline stages - see [ARCHITECTURE.md](ARCHITECTURE.md).

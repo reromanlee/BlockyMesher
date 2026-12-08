@@ -1,8 +1,8 @@
 {
   "name": "com.reromanlee.blockymesher",
-  "version": "2.0.0",
+  "version": "3.0.0",
   "displayName": "BlockyMesher",
-  "description": "Data-oriented voxel landscape engine built on Unity Jobs and Burst for standalone block objects and infinite streaming worlds. Delivers lossless hybrid greedy meshing, 12-byte vertices, colored lighting, prebaked ambient occlusion, and budgeted WebGL execution across URP and Built-in RP.",
+  "description": "Data-oriented voxel engine built on Unity Jobs and Burst for standalone block objects, infinite streaming worlds, 3D extruded item meshes, and animated volumetric sky clouds across WebGL, Android, and desktop on URP and Built-in RP.",
   "unity": "2022.3",
   "dependencies": {
     "com.unity.burst": "1.8.18",
@@ -23,6 +23,9 @@
     "jobs",
     "burst",
     "webgl",
+    "android",
+    "items",
+    "clouds",
     "urp"
   ],
   "samples": [

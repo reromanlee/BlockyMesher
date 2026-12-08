@@ -1,7 +1,7 @@
 ### BlockyMesher Update 3.0.0 Plan
 
-- Status: In Progress (15/18 tasks complete | Next: G1)
-- Total Estimate: 10h 30m (Remaining: 1h 55m)
+- Status: Complete (18/18 tasks complete)
+- Total Estimate: 10h 30m (Remaining: 0m)
 - Execution Mode: Parallel waves via Coordinator (`B2` and `B3` write-disjoint after `B1`; Slices 1, 2, and 3 execute sequentially along PR boundaries)
 - Delivery: 3 PRs (`refactor: voxel core api` -> `A, B, C`; `feature: 3d item meshes` -> `D, E`; `feature: 3d sky clouds` -> `F, G, H`)
 - Goal: Overhaul `BlockyMesher` into a `3.0.0` production-ready Unity Package Manager (`UPM`) package for Minecraft-like cubic worlds launching on `WebGL` and scaling to `Android` (`ARM64`), delivering strict AgentClarity compliance, `3.0.0` core API and WebGL/Android hardening, Burst greedy-merged 3D extruded item meshes (`#4`), and infinite cell-snapped Burst volumetric sky clouds (`#5`) verified across Unity `2022.3.62f3` and `6000.5.11f1`.
@@ -30,9 +30,9 @@
 
 ### Automation Tools
 
-- Tools Used: `unity_package.py`, `harden_rules.py`, `repository_workflow.py`, `visual_overview.py`, `clean_markdown.py`, `clean_text.py`, `encode_text.py`, `line_endings.py`, `agent_automation.py`, `solve_together.py` via resolved `C:/Users/reromanlee/AppData/Local/Python/pythoncore-3.15-64/python.exe`; scratch-isolated Python helpers in OS temp for procedural pixel-art/cloud PNG authoring and Unity CLI test log verification (`0` untracked repo files).
-- Promotion Candidates: None
-- Bottlenecks and Permission Gaps: Windows `WindowsApps` Python alias bypassed via resolved non-stub Python (`3.15.1`); `gh` and `.git/` ref mutations (`git fetch`, `git pull`, `git switch`, `git commit`, `git push`) isolated outside sandbox (`BypassSandbox: true`); `SessionStart` confirmed `delivery` permission profile.
+- Tools Used: `unity_package.py`, `harden_rules.py`, `repository_workflow.py`, `visual_overview.py`, `clean_markdown.py`, `clean_text.py`, `encode_text.py`, `line_endings.py`, `agent_automation.py`, `solve_together.py` via resolved `C:/Users/reromanlee/AppData/Local/Python/pythoncore-3.15-64/python.exe`; scratch-isolated Python helpers (`unity_runner.py`, `generate_item_textures.py`, `generate_cloud_pattern.py`) in OS scratch (`0` untracked repo files).
+- Promotion Candidates: `unity_runner.py` (reused 18+ times across Unity `2022.3.62f3` and `6000.5.11f1` for isolated EditMode/PlayMode tests, sample syncing, NUnit XML/warning parsing, Benchmark/Preview runs, and `WebGL` + `Android` player builds) -> candidate for `UnityPackage` skill (`scripts/unity_runner.py`).
+- Bottlenecks and Permission Gaps: Windows `WindowsApps` Python alias bypassed via resolved non-stub Python (`3.15.1`); local Unity `6000.5.11f1` Hub `android-37.0-2` SDK folder quirk resolved via optional `-androidTargetSdk` flag in `PlayerBuild.cs`; `gh`, `Unity.exe`, and `.git/` ref mutations (`git fetch`, `git pull`, `git checkout`, `git add`, `git commit`, `git push`, `git tag`) isolated outside sandbox (`BypassSandbox: true`).
 
 ### A. Strict Repository Guardrails, Android CI, and Toolchain Probe (Independent | Est: 40m)
 
@@ -138,13 +138,13 @@
 
 ### G. VisualOverview Artwork, Social Preview, and 3.0.0 Documentation (Depends on: F3 | Est: 1h 15m)
 
-- [ ] G1. Capture refreshed visuals, compose README collage and 2:1 social preview, and update SVGs (Depends on: F3 | Tier: Middle | Effort: High | Est: 40m)
+- [x] G1. Capture refreshed visuals, compose README collage and 2:1 social preview, and update SVGs (Depends on: F3 | Tier: Middle | Effort: High | Est: 40m)
   - Context: Refreshes `README.md` and `Documentation/` visuals to showcase `3.0.0` terrain + volumetric clouds + 3D extruded items cleanly under `VisualOverview` rules and creates the requested `1280x640` `.github/social-preview.png`.
   - Scope & Entry: `Scope: Documentation/Assets/ and .github/`, `Entry: Documentation/Assets/terrain.jpg`, `Documentation/Assets/blockymesher-collage.png`, `Documentation/Assets/blockymesher-overview.svg`, `.github/social-preview.png` (new)
   - Action: Run `PreviewRenderer` on Unity `6000.5.11f1` to refresh `Documentation/Assets/terrain.jpg` (`1280x720` with volumetric clouds) and capture `Documentation/Assets/items.jpg` (`1280x720` 3D extruded items); compose final borderless `1280x312` `3`-cell `4:3` `Documentation/Assets/blockymesher-collage.png` (`colored-light.jpg`, `items.jpg`, `raft.jpg`) and `1280x640` `2:1` `.github/social-preview.png` (`<= 1,000,000` bytes) via `visual_overview.py`; update `blockymesher-overview.svg` and `meshing-pipeline.svg` for `3.0.0` (`Items/`, `Clouds/`, `SectionPresenter`, `BlockyItem`, `CloudLayer`), render temporary `.png` previews in OS temp, visually inspect every image via `read_file`, and delete scratch `.png` files.
   - Verify: `visual_overview.py check`, `clean_text.py check Documentation/Assets`, and `line_endings.py check Documentation/Assets` exit `0`, with `0` clipping or overlaps confirmed visually.
 
-- [ ] G2. Bump `3.0.0` manifest and update `README.md`, `CHANGELOG.md`, and `Documentation/` tree (Depends on: G1 | Tier: Middle | Effort: High | Est: 35m)
+- [x] G2. Bump `3.0.0` manifest and update `README.md`, `CHANGELOG.md`, and `Documentation/` tree (Depends on: G1 | Tier: Middle | Effort: High | Est: 35m)
   - Context: Synchronizes `3.0.0` SemVer across `UnityPackage/package.json`, `CHANGELOG.md`, `Documentation/Changelogs/BlockyMesher-3.0.0.md`, and the entire `Documentation/` tree with fresh `3.0.0` measured benchmarks and WebGL/Android usage guides.
   - Scope & Entry: `Scope: manifests, README, CHANGELOG, and Documentation/`, `Entry: UnityPackage/package.json`, `README.md`, `CHANGELOG.md`, `Documentation/Changelogs/BlockyMesher-3.0.0.md` (new)
   - Action: Bump `UnityPackage/package.json` `"version"` to `"3.0.0"` and update description/keywords (`clouds`, `items`, `android`); author `Documentation/Changelogs/BlockyMesher-3.0.0.md` (`### What's new`, `### Bugfixes`, `### Breaking changes`) and add the top `3.0.0` row to `CHANGELOG.md`; update `README.md` (`180-195`-char lead, `16:9` hero + `1280x312` collage strip, `3.0.0` features, benchmarks, and usage snippets for `Landscape`, `ItemMeshBuilder`, and `CloudLayer`); update `Documentation/ARCHITECTURE.md`, `Documentation/FEATURES.md`, `Documentation/PERFORMANCE.md` (with `3.0.0` measured terrain, item, and cloud figures), and `Documentation/USAGE.md` (WebGL + Android deployment, 3D items, volumetric clouds).
@@ -152,7 +152,7 @@
 
 ### H. Final Dual-Unity, WebGL, and Android ARM64 Verification Gate (Depends on: G2 | Est: 40m)
 
-- [ ] H1. Run all AgentClarity checkers, dual-Unity tests, and WebGL + Android sample builds (Depends on: G2 | Tier: Top | Effort: High | Est: 40m)
+- [x] H1. Run all AgentClarity checkers, dual-Unity tests, and WebGL + Android sample builds (Depends on: G2 | Tier: Top | Effort: High | Est: 40m)
   - Context: Guarantees zero regressions, zero compiler warnings, zero AgentClarity checker violations, and real compiled `WebGL` and `Android` (`ARM64` IL2CPP) sample player builds covering `InfiniteTerrain`, `Raft`, and `ItemShowcase` before delivery or release.
   - Scope & Entry: `Scope: whole repository verification`, `Entry: Documentation/Plans/blockymesher-update-3.0.0.md`
   - Action: Run `unity_package.py check --require-package`, `harden_rules.py check --strict`, `repository_workflow.py check --require-feature-branch`, `visual_overview.py check`, `clean_markdown.py check`, `clean_text.py check`, `encode_text.py check`, `line_endings.py check`, `agent_automation.py check`, and `solve_together.py check`; run full EditMode and PlayMode suites on Unity `2022.3.62f3` and `6000.5.11f1`; execute both `WebGL` and `Android` (`ARM64` IL2CPP) sample player builds via `PlayerBuild.Build` targeting OS temp output folders (`0` build artifacts inside repo); update plan status to `Complete (18/18 tasks complete)`, finalize `### Automation Tools`, and report the `4`-line `Hardware & Resilience Check`.
