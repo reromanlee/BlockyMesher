@@ -11,7 +11,7 @@
 
 ### Lossless hybrid greedy meshing and mobile VRAM hygiene
 
-1. Lossless hybrid greedy meshing (`Landscape.IsGreedyMeshingEnabled`): merges adjacent coplanar faces that share `Occlusion == 0`, render pass, block texture layer, and identical four-corner skylight and colored block light while keeping occluded corners and smooth gradients exact (`40%..97%` vertex reduction).
+1. Watertight hybrid greedy meshing (`Landscape.IsGreedyMeshingEnabled`): merges adjacent coplanar faces that share `Occlusion == 0`, render pass, block texture layer, and identical four-corner skylight and colored block light while keeping occluded corners and smooth gradients exact and stitching perimeter T-junctions within and across section boundaries (`40%..92%` vertex reduction, zero sky-leak pinholes).
 2. `12`-byte `SectionVertex` and configurable neighborhood gather: packs section coordinates, `CornerAndFace`, colored block light, texture layer, AO case, and normalized `UNorm8` skylight into three `UNorm8x4` attributes; `BlockStorage.CopyNeighborhood` copies only the active `(16 + 2 * (LightLevels + 1))^3` halo (`32^3`, `289.0 KB` per `SectionBuild` at default `7` levels; up to `48^3` at `15` levels).
 3. Immediate VRAM reclaim and auto-compaction: `SectionPresenter.Hide()` destroys non-readable GPU meshes immediately upon pooling, and `BlockStorage.TryCompact` reclaims `8 KB` mixed-section arrays automatically when edits return a section to uniform.
 4. Mobile GLES3 and WebGL2 AO safety: `BlockShader.shader` samples mipmap-free `BlockOcclusion.png` at explicit mip `0` (`SAMPLE_TEXTURE2D_ARRAY_LOD` / `UNITY_SAMPLE_TEX2DARRAY_LOD`) inside the `Occlusion > 0` branch so non-uniform derivatives never corrupt pixels on Adreno or Mali GPUs.

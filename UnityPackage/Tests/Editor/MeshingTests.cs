@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using NUnit.Framework;
 using reromanlee.BlockyMesher.Contracts;
 using reromanlee.BlockyMesher.Meshing;
@@ -294,6 +295,94 @@ namespace reromanlee.BlockyMesher.Tests
             _world.Run();
             Assert.AreEqual(4096 * 24, _world.VertexCount);
             Assert.AreEqual(IndexFormat.UInt32, _world.IndexFormat);
+        }
+
+        [Test]
+        public void GreedyMeshHasZeroTJunctionsWithinAndAcrossSections()
+        {
+            // Two adjacent cave sections with irregular walls, alcoves, pillars, and a stepped ledge crossing x = 16.
+            _world.Fill(new int3(0, 0, 0), new int3(32, 10, 16), Stone);
+            _world.Fill(new int3(1, 2, 1), new int3(31, 8, 15), Air);
+            // Irregular cave walls, pillars, and floor steps that produce mismatched greedy rectangles beside 1x1 AO tiles.
+            _world.Fill(new int3(4, 2, 1), new int3(9, 4, 4), Stone);
+            _world.Fill(new int3(12, 2, 6), new int3(14, 6, 8), Stone);
+            _world.Fill(new int3(15, 2, 1), new int3(20, 3, 5), Stone);
+            _world.Fill(new int3(17, 2, 10), new int3(23, 5, 14), Stone);
+            _world.Fill(new int3(8, 1, 10), new int3(19, 2, 13), Air);
+
+            var allVertices = new HashSet<int3>();
+            var allEdges = new List<(int3 a, int3 b)>();
+            int totalGreedyVertices = 0;
+
+            for (int columnX = 0; columnX <= 1; columnX++)
+            {
+                _world.Settings.IsGreedyMeshingEnabled = true;
+                _world.Run(new int2(columnX, 0), 0);
+
+                SectionVertex[] vertices = _world.Vertices;
+                int[] indices = _world.Indices;
+                int3 offset = new int3(columnX * 16, 0, 0);
+
+                for (int index = 0; index < vertices.Length; index++)
+                {
+                    if (vertices[index].IsGreedy)
+                    {
+                        totalGreedyVertices++;
+                    }
+                    allVertices.Add(new int3(vertices[index].X, vertices[index].Y, vertices[index].Z) + offset);
+                }
+
+                for (int index = 0; index < indices.Length; index += 3)
+                {
+                    int3 a = new int3(vertices[indices[index]].X, vertices[indices[index]].Y, vertices[indices[index]].Z) + offset;
+                    int3 b = new int3(vertices[indices[index + 1]].X, vertices[indices[index + 1]].Y, vertices[indices[index + 1]].Z) + offset;
+                    int3 c = new int3(vertices[indices[index + 2]].X, vertices[indices[index + 2]].Y, vertices[indices[index + 2]].Z) + offset;
+                    int3 cross = IntCross(b - a, c - a);
+                    Assert.Greater(math.dot(cross, cross), 0, $"degenerate triangle at column {columnX} tri {index / 3}");
+                    allEdges.Add((a, b));
+                    allEdges.Add((b, c));
+                    allEdges.Add((c, a));
+                }
+            }
+
+            Assert.Greater(totalGreedyVertices, 0, "cave must actually exercise greedy meshing");
+
+            int tJunctionCount = 0;
+            foreach ((int3 a, int3 b) in allEdges)
+            {
+                int3 ab = b - a;
+                int abLenSq = math.dot(ab, ab);
+                if (abLenSq <= 2)
+                {
+                    continue;
+                }
+                foreach (int3 point in allVertices)
+                {
+                    if (math.all(point == a) || math.all(point == b))
+                    {
+                        continue;
+                    }
+                    int3 ap = point - a;
+                    if (math.all(IntCross(ab, ap) == int3.zero))
+                    {
+                        int dot = math.dot(ap, ab);
+                        if (dot > 0 && dot < abLenSq)
+                        {
+                            tJunctionCount++;
+                        }
+                    }
+                }
+            }
+
+            Assert.AreEqual(0, tJunctionCount, "stitched greedy mesh must contain zero T-junctions within or across sections");
+        }
+
+        private static int3 IntCross(int3 left, int3 right)
+        {
+            return new int3(
+                left.y * right.z - left.z * right.y,
+                left.z * right.x - left.x * right.z,
+                left.x * right.y - left.y * right.x);
         }
 
         private static float3 Position(SectionVertex vertex) => new float3(vertex.X, vertex.Y, vertex.Z);

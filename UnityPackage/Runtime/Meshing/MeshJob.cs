@@ -12,13 +12,29 @@ namespace reromanlee.BlockyMesher.Meshing
 {
     /// <summary>
     /// Generates section render geometry directly into Mesh.MeshData grouped by RenderPass.
-    /// Uses lossless hybrid greedy meshing on unoccluded (Occlusion == 0), uniformly lit coplanar faces
+    /// Uses watertight hybrid greedy meshing on unoccluded (Occlusion == 0), uniformly lit coplanar faces,
+    /// stitching perimeter T-junction vertices within and across section boundaries so zero pinhole cracks appear
     /// while preserving exact per-face AO tiles and smooth lighting on shadowed or lit-gradient edges.
     /// </summary>
     [BurstCompile(CompileSynchronously = true)]
     internal struct MeshJob : IJob
     {
+        private const int VertexGridSize = SectionGrid.Size + 1;
+        private const int VertexMaskWords = (VertexGridSize * VertexGridSize * VertexGridSize + 63) >> 6;
+
         private static readonly ProfilerMarker Marker = new ProfilerMarker("BlockyMesher.Mesh");
+
+        private struct GreedyQuad
+        {
+            public int3 Corner0;
+            public byte Width;
+            public byte Height;
+            public byte Pass;
+            public byte FaceIndex;
+            public byte Layer;
+            public byte NormalizedSky;
+            public Color32 BlockLight;
+        }
 
         public NeighborhoodLayout Layout;
         [ReadOnly] public NativeArray<ushort> Blocks;
@@ -48,11 +64,13 @@ namespace reromanlee.BlockyMesher.Meshing
             var cutoutVertices = new NativeList<SectionVertex>(64, Allocator.Temp);
             var transparentVertices = new NativeList<SectionVertex>(64, Allocator.Temp);
 
-            var opaqueSplits = new NativeList<byte>(64, Allocator.Temp);
-            var cutoutSplits = new NativeList<byte>(16, Allocator.Temp);
-            var transparentSplits = new NativeList<byte>(16, Allocator.Temp);
+            var opaqueIndices = new NativeList<int>(384, Allocator.Temp);
+            var cutoutIndices = new NativeList<int>(96, Allocator.Temp);
+            var transparentIndices = new NativeList<int>(96, Allocator.Temp);
 
             var mergeKeys = new NativeArray<ulong>(SectionGrid.Area, Allocator.Temp);
+            var vertexMask = new NativeArray<ulong>(VertexMaskWords, Allocator.Temp);
+            var greedyQuads = new NativeList<GreedyQuad>(64, Allocator.Temp);
 
             int3 boundsMin = new int3(SectionGrid.Size, SectionGrid.Size, SectionGrid.Size);
             int3 boundsMax = int3.zero;
@@ -62,22 +80,48 @@ namespace reromanlee.BlockyMesher.Meshing
                 BuildFaceDirection(
                     faceIndex,
                     mergeKeys,
+                    vertexMask,
+                    ref greedyQuads,
                     ref opaqueVertices,
                     ref cutoutVertices,
                     ref transparentVertices,
-                    ref opaqueSplits,
-                    ref cutoutSplits,
-                    ref transparentSplits,
+                    ref opaqueIndices,
+                    ref cutoutIndices,
+                    ref transparentIndices,
                     ref boundsMin,
                     ref boundsMax);
+            }
+
+            if (greedyQuads.Length > 0)
+            {
+                var leftChain = new NativeArray<int>(VertexGridSize, Allocator.Temp, NativeArrayOptions.UninitializedMemory);
+                var bottomChain = new NativeArray<int>(VertexGridSize, Allocator.Temp, NativeArrayOptions.UninitializedMemory);
+                var rightChain = new NativeArray<int>(VertexGridSize, Allocator.Temp, NativeArrayOptions.UninitializedMemory);
+                var topChain = new NativeArray<int>(VertexGridSize, Allocator.Temp, NativeArrayOptions.UninitializedMemory);
+
+                for (int quadIndex = 0; quadIndex < greedyQuads.Length; quadIndex++)
+                {
+                    GreedyQuad quad = greedyQuads[quadIndex];
+                    if (quad.Pass == (int)RenderPass.Opaque)
+                    {
+                        EmitStitchedGreedyQuad(quad, vertexMask, leftChain, bottomChain, rightChain, topChain, ref opaqueVertices, ref opaqueIndices);
+                    }
+                    else if (quad.Pass == (int)RenderPass.Cutout)
+                    {
+                        EmitStitchedGreedyQuad(quad, vertexMask, leftChain, bottomChain, rightChain, topChain, ref cutoutVertices, ref cutoutIndices);
+                    }
+                    else
+                    {
+                        EmitStitchedGreedyQuad(quad, vertexMask, leftChain, bottomChain, rightChain, topChain, ref transparentVertices, ref transparentIndices);
+                    }
+                }
             }
 
             int opaqueVertexCount = opaqueVertices.Length;
             int cutoutVertexCount = cutoutVertices.Length;
             int transparentVertexCount = transparentVertices.Length;
             int totalVertexCount = opaqueVertexCount + cutoutVertexCount + transparentVertexCount;
-            int totalQuadCount = totalVertexCount >> 2;
-            int totalIndexCount = totalQuadCount * 6;
+            int totalIndexCount = opaqueIndices.Length + cutoutIndices.Length + transparentIndices.Length;
 
             int mask = (opaqueVertexCount > 0 ? 1 : 0)
                 | (cutoutVertexCount > 0 ? 2 : 0)
@@ -119,54 +163,58 @@ namespace reromanlee.BlockyMesher.Meshing
                 NativeArray<SectionVertex>.Copy(transparentVertices.AsArray(), 0, vertices, vertexCursor, transparentVertexCount);
             }
 
+            int cutoutVertexOffset = opaqueVertexCount;
+            int transparentVertexOffset = opaqueVertexCount + cutoutVertexCount;
             if (useUInt32)
             {
                 NativeArray<uint> indices = Output.GetIndexData<uint>();
-                int quadCursor = 0;
-                WriteIndicesUInt32(indices, opaqueSplits, ref quadCursor);
-                WriteIndicesUInt32(indices, cutoutSplits, ref quadCursor);
-                WriteIndicesUInt32(indices, transparentSplits, ref quadCursor);
+                int indexCursor = 0;
+                WriteIndicesUInt32(indices, opaqueIndices, 0, ref indexCursor);
+                WriteIndicesUInt32(indices, cutoutIndices, cutoutVertexOffset, ref indexCursor);
+                WriteIndicesUInt32(indices, transparentIndices, transparentVertexOffset, ref indexCursor);
             }
             else
             {
                 NativeArray<ushort> indices = Output.GetIndexData<ushort>();
-                int quadCursor = 0;
-                WriteIndicesUInt16(indices, opaqueSplits, ref quadCursor);
-                WriteIndicesUInt16(indices, cutoutSplits, ref quadCursor);
-                WriteIndicesUInt16(indices, transparentSplits, ref quadCursor);
+                int indexCursor = 0;
+                WriteIndicesUInt16(indices, opaqueIndices, 0, ref indexCursor);
+                WriteIndicesUInt16(indices, cutoutIndices, cutoutVertexOffset, ref indexCursor);
+                WriteIndicesUInt16(indices, transparentIndices, transparentVertexOffset, ref indexCursor);
             }
 
             Output.subMeshCount = math.countbits(mask);
             int subMeshIndex = 0;
-            int firstQuad = 0;
+            int firstIndex = 0;
+            int firstVertex = 0;
             if (opaqueVertexCount > 0)
             {
-                int quadCount = opaqueVertexCount >> 2;
-                SetPassSubMesh(subMeshIndex++, firstQuad, quadCount, tightBounds);
-                firstQuad += quadCount;
+                SetPassSubMesh(subMeshIndex++, firstIndex, opaqueIndices.Length, firstVertex, opaqueVertexCount, tightBounds);
+                firstIndex += opaqueIndices.Length;
+                firstVertex += opaqueVertexCount;
             }
             if (cutoutVertexCount > 0)
             {
-                int quadCount = cutoutVertexCount >> 2;
-                SetPassSubMesh(subMeshIndex++, firstQuad, quadCount, tightBounds);
-                firstQuad += quadCount;
+                SetPassSubMesh(subMeshIndex++, firstIndex, cutoutIndices.Length, firstVertex, cutoutVertexCount, tightBounds);
+                firstIndex += cutoutIndices.Length;
+                firstVertex += cutoutVertexCount;
             }
             if (transparentVertexCount > 0)
             {
-                int quadCount = transparentVertexCount >> 2;
-                SetPassSubMesh(subMeshIndex, firstQuad, quadCount, tightBounds);
+                SetPassSubMesh(subMeshIndex, firstIndex, transparentIndices.Length, firstVertex, transparentVertexCount, tightBounds);
             }
         }
 
         private void BuildFaceDirection(
             int faceIndex,
             NativeArray<ulong> mergeKeys,
+            NativeArray<ulong> vertexMask,
+            ref NativeList<GreedyQuad> greedyQuads,
             ref NativeList<SectionVertex> opaqueVertices,
             ref NativeList<SectionVertex> cutoutVertices,
             ref NativeList<SectionVertex> transparentVertices,
-            ref NativeList<byte> opaqueSplits,
-            ref NativeList<byte> cutoutSplits,
-            ref NativeList<byte> transparentSplits,
+            ref NativeList<int> opaqueIndices,
+            ref NativeList<int> cutoutIndices,
+            ref NativeList<int> transparentIndices,
             ref int3 boundsMin,
             ref int3 boundsMax)
         {
@@ -257,6 +305,10 @@ namespace reromanlee.BlockyMesher.Meshing
                         int3 corner2 = corner1 + frame.U;
                         int3 corner3 = corner0 + frame.U;
                         ExpandBounds(corner0, corner2, ref boundsMin, ref boundsMax);
+                        if (IsGreedyMeshingEnabled)
+                        {
+                            MarkQuadCorners(vertexMask, corner0, corner1, corner2, corner3);
+                        }
 
                         int brightness0 = sky0 + level0;
                         int brightness1 = sky1 + level1;
@@ -279,9 +331,9 @@ namespace reromanlee.BlockyMesher.Meshing
                             ref opaqueVertices,
                             ref cutoutVertices,
                             ref transparentVertices,
-                            ref opaqueSplits,
-                            ref cutoutSplits,
-                            ref transparentSplits);
+                            ref opaqueIndices,
+                            ref cutoutIndices,
+                            ref transparentIndices);
                     }
                 }
 
@@ -337,25 +389,43 @@ namespace reromanlee.BlockyMesher.Meshing
                         int3 corner2 = corner1 + width * frame.U;
                         int3 corner3 = corner0 + width * frame.U;
                         ExpandBounds(corner0, corner2, ref boundsMin, ref boundsMax);
+                        MarkQuadCorners(vertexMask, corner0, corner1, corner2, corner3);
 
-                        SectionVertex v0 = MakeVertex(corner0, 0, faceIndex, true, blockLight, layer, 0, normalizedSky);
-                        SectionVertex v1 = MakeVertex(corner1, 1, faceIndex, true, blockLight, layer, 0, normalizedSky);
-                        SectionVertex v2 = MakeVertex(corner2, 2, faceIndex, true, blockLight, layer, 0, normalizedSky);
-                        SectionVertex v3 = MakeVertex(corner3, 3, faceIndex, true, blockLight, layer, 0, normalizedSky);
+                        if (width == 1 && height == 1)
+                        {
+                            SectionVertex v0 = MakeVertex(corner0, 0, faceIndex, true, blockLight, layer, 0, normalizedSky);
+                            SectionVertex v1 = MakeVertex(corner1, 1, faceIndex, true, blockLight, layer, 0, normalizedSky);
+                            SectionVertex v2 = MakeVertex(corner2, 2, faceIndex, true, blockLight, layer, 0, normalizedSky);
+                            SectionVertex v3 = MakeVertex(corner3, 3, faceIndex, true, blockLight, layer, 0, normalizedSky);
 
-                        AppendQuad(
-                            pass,
-                            v0,
-                            v1,
-                            v2,
-                            v3,
-                            0,
-                            ref opaqueVertices,
-                            ref cutoutVertices,
-                            ref transparentVertices,
-                            ref opaqueSplits,
-                            ref cutoutSplits,
-                            ref transparentSplits);
+                            AppendQuad(
+                                pass,
+                                v0,
+                                v1,
+                                v2,
+                                v3,
+                                0,
+                                ref opaqueVertices,
+                                ref cutoutVertices,
+                                ref transparentVertices,
+                                ref opaqueIndices,
+                                ref cutoutIndices,
+                                ref transparentIndices);
+                        }
+                        else
+                        {
+                            greedyQuads.Add(new GreedyQuad
+                            {
+                                Corner0 = corner0,
+                                Width = (byte)width,
+                                Height = (byte)height,
+                                Pass = (byte)pass,
+                                FaceIndex = (byte)faceIndex,
+                                Layer = layer,
+                                NormalizedSky = normalizedSky,
+                                BlockLight = blockLight,
+                            });
+                        }
                     }
                 }
             }
@@ -465,13 +535,165 @@ namespace reromanlee.BlockyMesher.Meshing
                 | (IsOpaqueBit(frontCell + stepU + stepV) << 7));
         }
 
-        private void SetPassSubMesh(int subMeshIndex, int firstQuad, int quadCount, Bounds bounds)
+        private void EmitStitchedGreedyQuad(
+            GreedyQuad quad,
+            NativeArray<ulong> vertexMask,
+            NativeArray<int> leftChain,
+            NativeArray<int> bottomChain,
+            NativeArray<int> rightChain,
+            NativeArray<int> topChain,
+            ref NativeList<SectionVertex> vertices,
+            ref NativeList<int> indices)
         {
-            var descriptor = new SubMeshDescriptor(firstQuad * 6, quadCount * 6)
+            FaceFrame frame = FaceFrame.Of(quad.FaceIndex);
+            int3 corner0 = quad.Corner0;
+            int3 corner1 = corner0 + quad.Height * frame.V;
+            int3 corner2 = corner1 + quad.Width * frame.U;
+            int3 corner3 = corner0 + quad.Width * frame.U;
+
+            int index0 = vertices.Length;
+            vertices.Add(MakeVertex(corner0, 0, quad.FaceIndex, true, quad.BlockLight, quad.Layer, 0, quad.NormalizedSky));
+            int index1 = vertices.Length;
+            vertices.Add(MakeVertex(corner1, 1, quad.FaceIndex, true, quad.BlockLight, quad.Layer, 0, quad.NormalizedSky));
+            int index2 = vertices.Length;
+            vertices.Add(MakeVertex(corner2, 2, quad.FaceIndex, true, quad.BlockLight, quad.Layer, 0, quad.NormalizedSky));
+            int index3 = vertices.Length;
+            vertices.Add(MakeVertex(corner3, 3, quad.FaceIndex, true, quad.BlockLight, quad.Layer, 0, quad.NormalizedSky));
+
+            int leftCount = CollectEdgeChain(vertexMask, corner0, frame.V, quad.Height, index0, index1, quad, ref vertices, leftChain);
+            int bottomCount = CollectEdgeChain(vertexMask, corner0, frame.U, quad.Width, index0, index3, quad, ref vertices, bottomChain);
+            int rightCount = CollectEdgeChain(vertexMask, corner2, -frame.V, quad.Height, index2, index3, quad, ref vertices, rightChain);
+            int topCount = CollectEdgeChain(vertexMask, corner2, -frame.U, quad.Width, index2, index1, quad, ref vertices, topChain);
+
+            // Split cleanly along diagonal corner1 <-> corner3 so all triangles have strictly positive area and match winding.
+            int bottomPivot = bottomChain[1];
+            for (int step = 0; step < leftCount - 1; step++)
+            {
+                indices.Add(leftChain[step]);
+                indices.Add(leftChain[step + 1]);
+                indices.Add(bottomPivot);
+            }
+            for (int step = 1; step < bottomCount - 1; step++)
+            {
+                indices.Add(index1);
+                indices.Add(bottomChain[step + 1]);
+                indices.Add(bottomChain[step]);
+            }
+
+            int topPivot = topChain[1];
+            for (int step = 0; step < rightCount - 1; step++)
+            {
+                indices.Add(rightChain[step]);
+                indices.Add(rightChain[step + 1]);
+                indices.Add(topPivot);
+            }
+            for (int step = 1; step < topCount - 1; step++)
+            {
+                indices.Add(index3);
+                indices.Add(topChain[step + 1]);
+                indices.Add(topChain[step]);
+            }
+        }
+
+        private int CollectEdgeChain(
+            NativeArray<ulong> vertexMask,
+            int3 startPosition,
+            int3 stepDirection,
+            int length,
+            int startVertexIndex,
+            int endVertexIndex,
+            GreedyQuad quad,
+            ref NativeList<SectionVertex> vertices,
+            NativeArray<int> chain)
+        {
+            chain[0] = startVertexIndex;
+            int count = 1;
+            if (length > 1)
+            {
+                int3 endPosition = startPosition + length * stepDirection;
+                bool isSectionBorderEdge = IsEdgeOnSectionBoundary(startPosition, endPosition);
+                for (int step = 1; step < length; step++)
+                {
+                    int3 point = startPosition + step * stepDirection;
+                    if (IsVertexMarked(vertexMask, point) || (isSectionBorderEdge && HasNeighborSectionVertex(point)))
+                    {
+                        int vertexIndex = vertices.Length;
+                        vertices.Add(MakeVertex(point, 0, quad.FaceIndex, true, quad.BlockLight, quad.Layer, 0, quad.NormalizedSky));
+                        chain[count++] = vertexIndex;
+                    }
+                }
+            }
+            chain[count++] = endVertexIndex;
+            return count;
+        }
+
+        private bool HasNeighborSectionVertex(int3 corner)
+        {
+            int border = Layout.BorderBlocks;
+            bool hasOutsideVisible = false;
+            bool hasNonOpaque = false;
+
+            for (int dz = -1; dz <= 0; dz++)
+            {
+                int z = corner.z + dz;
+                bool zOutside = (uint)z >= SectionGrid.Size;
+                for (int dy = -1; dy <= 0; dy++)
+                {
+                    int y = corner.y + dy;
+                    bool yOutside = (uint)y >= SectionGrid.Size;
+                    for (int dx = -1; dx <= 0; dx++)
+                    {
+                        int x = corner.x + dx;
+                        byte flags = Flags[Layout.Index(x + border, y + border, z + border)];
+                        if ((flags & (byte)BlockFlags.IsOpaque) == 0)
+                        {
+                            hasNonOpaque = true;
+                        }
+                        if ((zOutside || yOutside || (uint)x >= SectionGrid.Size)
+                            && (flags & (byte)BlockFlags.IsVisible) != 0)
+                        {
+                            hasOutsideVisible = true;
+                        }
+                    }
+                }
+            }
+            return hasOutsideVisible && hasNonOpaque;
+        }
+
+        private static bool IsEdgeOnSectionBoundary(int3 start, int3 end)
+        {
+            return (start.x == end.x && (start.x == 0 || start.x == SectionGrid.Size))
+                || (start.y == end.y && (start.y == 0 || start.y == SectionGrid.Size))
+                || (start.z == end.z && (start.z == 0 || start.z == SectionGrid.Size));
+        }
+
+        private static void MarkVertex(NativeArray<ulong> vertexMask, int3 corner)
+        {
+            int bit = (corner.y * VertexGridSize + corner.z) * VertexGridSize + corner.x;
+            vertexMask[bit >> 6] |= 1UL << (bit & 63);
+        }
+
+        private static void MarkQuadCorners(NativeArray<ulong> vertexMask, int3 corner0, int3 corner1, int3 corner2, int3 corner3)
+        {
+            MarkVertex(vertexMask, corner0);
+            MarkVertex(vertexMask, corner1);
+            MarkVertex(vertexMask, corner2);
+            MarkVertex(vertexMask, corner3);
+        }
+
+        private static bool IsVertexMarked(NativeArray<ulong> vertexMask, int3 corner)
+        {
+            int bit = (corner.y * VertexGridSize + corner.z) * VertexGridSize + corner.x;
+            return (vertexMask[bit >> 6] & (1UL << (bit & 63))) != 0UL;
+        }
+
+        private void SetPassSubMesh(int subMeshIndex, int firstIndex, int indexCount, int firstVertex, int vertexCount, Bounds bounds)
+        {
+            var descriptor = new SubMeshDescriptor(firstIndex, indexCount)
             {
                 bounds = bounds,
-                firstVertex = firstQuad * 4,
-                vertexCount = quadCount * 4,
+                firstVertex = firstVertex,
+                vertexCount = vertexCount,
             };
             Output.SetSubMesh(
                 subMeshIndex,
@@ -541,67 +763,61 @@ namespace reromanlee.BlockyMesher.Meshing
             ref NativeList<SectionVertex> opaqueVertices,
             ref NativeList<SectionVertex> cutoutVertices,
             ref NativeList<SectionVertex> transparentVertices,
-            ref NativeList<byte> opaqueSplits,
-            ref NativeList<byte> cutoutSplits,
-            ref NativeList<byte> transparentSplits)
+            ref NativeList<int> opaqueIndices,
+            ref NativeList<int> cutoutIndices,
+            ref NativeList<int> transparentIndices)
         {
             if (pass == (int)RenderPass.Opaque)
             {
-                opaqueVertices.Add(v0);
-                opaqueVertices.Add(v1);
-                opaqueVertices.Add(v2);
-                opaqueVertices.Add(v3);
-                opaqueSplits.Add(split);
+                AppendQuadToPass(v0, v1, v2, v3, split, ref opaqueVertices, ref opaqueIndices);
             }
             else if (pass == (int)RenderPass.Cutout)
             {
-                cutoutVertices.Add(v0);
-                cutoutVertices.Add(v1);
-                cutoutVertices.Add(v2);
-                cutoutVertices.Add(v3);
-                cutoutSplits.Add(split);
+                AppendQuadToPass(v0, v1, v2, v3, split, ref cutoutVertices, ref cutoutIndices);
             }
             else
             {
-                transparentVertices.Add(v0);
-                transparentVertices.Add(v1);
-                transparentVertices.Add(v2);
-                transparentVertices.Add(v3);
-                transparentSplits.Add(split);
+                AppendQuadToPass(v0, v1, v2, v3, split, ref transparentVertices, ref transparentIndices);
             }
         }
 
-        private static void WriteIndicesUInt16(NativeArray<ushort> indices, NativeList<byte> splits, ref int quadCursor)
+        private static void AppendQuadToPass(
+            SectionVertex v0,
+            SectionVertex v1,
+            SectionVertex v2,
+            SectionVertex v3,
+            byte split,
+            ref NativeList<SectionVertex> vertices,
+            ref NativeList<int> indices)
         {
-            for (int splitIndex = 0; splitIndex < splits.Length; splitIndex++)
+            int firstVertex = vertices.Length;
+            vertices.Add(v0);
+            vertices.Add(v1);
+            vertices.Add(v2);
+            vertices.Add(v3);
+
+            int splitOffset = split;
+            indices.Add(firstVertex + splitOffset);
+            indices.Add(firstVertex + splitOffset + 1);
+            indices.Add(firstVertex + splitOffset + 2);
+            indices.Add(firstVertex + splitOffset + 2);
+            indices.Add(firstVertex + ((splitOffset + 3) & 3));
+            indices.Add(firstVertex + splitOffset);
+        }
+
+        private static void WriteIndicesUInt16(NativeArray<ushort> destination, NativeList<int> source, int vertexOffset, ref int cursor)
+        {
+            for (int index = 0; index < source.Length; index++)
             {
-                int firstVertex = quadCursor * 4;
-                int firstIndex = quadCursor * 6;
-                int split = splits[splitIndex];
-                indices[firstIndex + 0] = (ushort)(firstVertex + split);
-                indices[firstIndex + 1] = (ushort)(firstVertex + split + 1);
-                indices[firstIndex + 2] = (ushort)(firstVertex + split + 2);
-                indices[firstIndex + 3] = (ushort)(firstVertex + split + 2);
-                indices[firstIndex + 4] = (ushort)(firstVertex + ((split + 3) & 3));
-                indices[firstIndex + 5] = (ushort)(firstVertex + split);
-                quadCursor++;
+                destination[cursor++] = (ushort)(source[index] + vertexOffset);
             }
         }
 
-        private static void WriteIndicesUInt32(NativeArray<uint> indices, NativeList<byte> splits, ref int quadCursor)
+        private static void WriteIndicesUInt32(NativeArray<uint> destination, NativeList<int> source, int vertexOffset, ref int cursor)
         {
-            for (int splitIndex = 0; splitIndex < splits.Length; splitIndex++)
+            for (int index = 0; index < source.Length; index++)
             {
-                int firstVertex = quadCursor * 4;
-                int firstIndex = quadCursor * 6;
-                int split = splits[splitIndex];
-                indices[firstIndex + 0] = (uint)(firstVertex + split);
-                indices[firstIndex + 1] = (uint)(firstVertex + split + 1);
-                indices[firstIndex + 2] = (uint)(firstVertex + split + 2);
-                indices[firstIndex + 3] = (uint)(firstVertex + split + 2);
-                indices[firstIndex + 4] = (uint)(firstVertex + ((split + 3) & 3));
-                indices[firstIndex + 5] = (uint)(firstVertex + split);
-                quadCursor++;
+                destination[cursor++] = (uint)(source[index] + vertexOffset);
             }
         }
     }
