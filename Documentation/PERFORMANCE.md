@@ -29,6 +29,18 @@ Measured on the `Caves` section (`CopyNeighborhood + LightJob + MeshJob + GPU up
 1. `SectionVertex` stays `12` bytes regardless of `LightLevels` (skylight is normalized into `UNorm8`), so GPU mesh VRAM, vertex count, and draw-call cost remain `0%` higher at `11` or `15` light levels.
 2. `BlockRegistry.DarkestLightColor`, `BlockLighting.DarkestLightColor`, and `BlockRegistry.LightFalloff` execute purely as branchless ALU instructions in the shader with `0` extra mesh rebuilds and `0` CPU cost.
 
+### Surface variation and sub-biome tinting (`SurfaceStyleMeshingOverhead`)
+
+Measured on `Hills surface` comparing an unstyled baseline against full `RotateAndMirror` + `hasTexelOffset` + `4` variant slices + `brightnessJitter` + seeded `subBiomeTint` (`SectionVertex` remains `12 B`, `BlockStorage` adds `0 B`):
+
+| Mode | Greedy vertices | Burst 1-thread (ms) | Burst 19 workers (ms) |
+| --- | --- | --- | --- |
+| Unstyled baseline | `2,490` | `0.428` | `0.091` |
+| Varied + tinted | `2,490` | `0.425` | `0.092` |
+
+1. Greedy meshing preserves `100%` of quad merging (`2,490` vs `2,490` vertices, `0.0%` VRAM growth) because `StyleIndex` packs into the 12th byte of `SectionVertex` and free bits `48..55` of `MeshJob.mergeKeys`.
+2. Style metadata is fetched once per vertex (`_SurfaceStyleData`, `2 x N` `Point` LUT, `< 2 KB`), and disabling `IsTextureVariationEnabled` / `IsSubBiomeTintEnabled` (or global `BlockSurface` overrides, or registries with no styled blocks) strips `_BLOCK_VARIATION_ON` and `_BLOCK_TINT_ON` shader variants to `0` GPU ALU and `0` LUT texture fetches.
+
 ### 3D extruded item meshing (`ItemMeshWorkspace`)
 
 Measured over `100` warm builds of a diagonal sword silhouette into a reusable `Mesh` (`ItemBuilds` benchmark):
@@ -88,5 +100,5 @@ Endless hills without caves, `256` blocks tall, view radius `8` columns (`293` l
 ### Reproducing benchmarks
 
 1. Add `com.reromanlee.blockymesher` to `testables` in `Packages/manifest.json` (already configured in `UnityProject/Packages/manifest.json`).
-2. Run the `[Category("Benchmark")]` tests in Unity Test Runner (`Benchmarks.SectionBuilds`, `Benchmarks.LightLevelScaling`, `Benchmarks.ColumnGeneration`, `Benchmarks.MemoryAtViewRadius8`, `Benchmarks.ItemBuilds`, `Benchmarks.CloudBuilds` in EditMode, and `FrameBenchmarks.StreamingFrameCost` in PlayMode).
+2. Run the `[Category("Benchmark")]` tests in Unity Test Runner (`Benchmarks.SectionBuilds`, `Benchmarks.LightLevelScaling`, `Benchmarks.SurfaceStyleMeshingOverhead`, `Benchmarks.ColumnGeneration`, `Benchmarks.MemoryAtViewRadius8`, `Benchmarks.ItemBuilds`, `Benchmarks.CloudBuilds` in EditMode, and `FrameBenchmarks.StreamingFrameCost` in PlayMode).
 3. Attach `LandscapeMetricsOverlay` in player builds (including WebGL and Android) to inspect live FPS, main-thread milliseconds, section/column throughput, draw calls, and per-pool memory.
