@@ -151,8 +151,13 @@ namespace reromanlee.BlockyMesher.Tests
             _world.Fill(new int3(0, 5, 5), new int3(12, 6, 6), Air);
             _world.Run();
 
-            byte expectedBright = (byte)((6 * 255 + 3) / 7);
-            byte expectedDim = (byte)((5 * 255 + 3) / 7);
+            // Floor at x = 1 has front sky 5, averaging (5 + 6) / 2 = 5.5 on the lit edge and (5 + 4) / 2 = 4.5 on the dim edge.
+            byte expectedBright = (byte)((11 * 255 + 7) / 14);
+            byte expectedDim = (byte)((9 * 255 + 7) / 14);
+            byte expectedFlat = (byte)((5 * 255 + 3) / 7);
+            Assert.Greater(expectedBright, expectedFlat);
+            Assert.Greater(expectedFlat, expectedDim);
+
             SectionVertex[] floor = _world.FacesAt(vertex => vertex.Y == 5 && vertex.X >= 1 && vertex.X <= 2 && vertex.Z >= 5 && vertex.Z <= 6)[0];
             for (int index = 0; index < floor.Length; index++)
             {
@@ -165,7 +170,7 @@ namespace reromanlee.BlockyMesher.Tests
             floor = _world.FacesAt(vertex => vertex.Y == 5 && vertex.X >= 1 && vertex.X <= 2 && vertex.Z >= 5 && vertex.Z <= 6)[0];
             for (int index = 0; index < floor.Length; index++)
             {
-                Assert.AreEqual(expectedDim, floor[index].Sky);
+                Assert.AreEqual(expectedFlat, floor[index].Sky);
             }
         }
 
@@ -190,43 +195,71 @@ namespace reromanlee.BlockyMesher.Tests
         }
 
         [Test]
-        public void ConnectionTableIsAFloodFillFromTheFrontBlock()
+        public void SmoothCornerAveragingTapersFractionalStepsIntoDarkness()
         {
-            LightConnectionTable table = LightConnectionTable.Create();
-            int[][] touching =
-            {
-                new[] { 1, 2 },
-                new[] { 0, 3, 5 },
-                new[] { 0, 4, 5 },
-                new[] { 1, 6 },
-                new[] { 2, 6 },
-                new[] { 1, 2, 6 },
-                new[] { 3, 4, 5 },
-            };
-            for (int passable = 0; passable < 64; passable++)
-            {
-                var reached = new HashSet<int> { 0 };
-                var queue = new Queue<int>(reached);
-                while (queue.Count > 0)
-                {
-                    foreach (int next in touching[queue.Dequeue()])
-                    {
-                        if (next != 0 && ((passable >> (next - 1)) & 1) != 0 && reached.Add(next))
-                        {
-                            queue.Enqueue(next);
-                        }
-                    }
-                }
+            _world.Settings.LightLevels = 11;
+            _world.Settings.IsGreedyMeshingEnabled = false;
+            // Solid roof across x = 0..15 with an open cave floor at y = 4 and daylight entering from x = -1.
+            _world.Fill(new int3(0, 4, 0), new int3(16, 10, 16), Stone);
+            _world.Fill(new int3(0, 5, 2), new int3(15, 7, 14), Air);
+            _world.Run();
 
-                int expected = 0;
-                for (int block = 1; block <= 6; block++)
+            // At x = 9 air sky is 1; at x = 10 and x = 11 air sky is 0.
+            Assert.AreEqual(1, _world.SkyAt(9, 5, 8));
+            Assert.AreEqual(0, _world.SkyAt(10, 5, 8));
+            Assert.AreEqual(0, _world.SkyAt(11, 5, 8));
+
+            byte expectedHalfLevel = (byte)((2 * 255 + 22) / 44); // average of {1, 1, 0, 0} / 11 = 0.5 / 11
+            byte fullLevelOne = (byte)((1 * 255 + 5) / 11);
+            Assert.Less(expectedHalfLevel, fullLevelOne, "half-level average must be strictly dimmer than integer level 1");
+            Assert.Greater(expectedHalfLevel, 0, "half-level average must remain smoothly above total darkness");
+
+            SectionVertex[] dimFloor = _world.FacesAt(vertex => vertex.Y == 5 && vertex.X >= 9 && vertex.X <= 10 && vertex.Z >= 8 && vertex.Z <= 9)[0];
+            SectionVertex[] darkFloor = _world.FacesAt(vertex => vertex.Y == 5 && vertex.X >= 10 && vertex.X <= 11 && vertex.Z >= 8 && vertex.Z <= 9)[0];
+            for (int index = 0; index < dimFloor.Length; index++)
+            {
+                if (dimFloor[index].X == 10)
                 {
-                    if (reached.Contains(block))
-                    {
-                        expected |= 1 << (block - 1);
-                    }
+                    Assert.AreEqual(expectedHalfLevel, dimFloor[index].Sky, "boundary edge between level 1 and level 0 must average to 0.5");
                 }
-                Assert.AreEqual(expected, table[passable], $"passable = {passable}");
+            }
+            for (int index = 0; index < darkFloor.Length; index++)
+            {
+                byte expected = darkFloor[index].X == 10 ? expectedHalfLevel : (byte)0;
+                Assert.AreEqual(expected, darkFloor[index].Sky, $"dark boundary floor vertex at x = {darkFloor[index].X}");
+            }
+        }
+
+        [Test]
+        public void EmittingBlocksPreserveSelfIlluminationUnderSmoothAveraging()
+        {
+            _world.Settings.LightLevels = 11;
+            _world.Fill(new int3(0, 0, 0), new int3(16, 10, 16), Stone);
+            _world.Fill(new int3(1, 1, 1), new int3(15, 9, 15), Air);
+            _world.Set(8, 3, 8, RedLamp);
+            _world.Run();
+
+            int emission = _world.Blocks.Table[RedLamp].EmissionLevel;
+            byte expectedRed = (byte)((255 * emission + 5) / 11);
+            var lampTopFaces = _world.FacesAt(vertex => vertex.Y == 4 && vertex.X >= 8 && vertex.X <= 9 && vertex.Z >= 8 && vertex.Z <= 9);
+            Assert.AreEqual(1, lampTopFaces.Count);
+            for (int index = 0; index < lampTopFaces[0].Length; index++)
+            {
+                Assert.GreaterOrEqual(lampTopFaces[0][index].BlockLight.r, expectedRed, "emitting block face must stay illuminated at its emission level");
+            }
+        }
+
+        [Test]
+        public void SunlitOverhangSidesDoNotPullShadowFromUnderneath()
+        {
+            _world.Fill(new int3(4, 4, 4), new int3(8, 7, 9), Stone);
+            _world.Run();
+
+            var eastSideFaces = _world.FacesAt(vertex => vertex.X == 8 && vertex.Y >= 4 && vertex.Y <= 7 && vertex.Z >= 4 && vertex.Z <= 9);
+            Assert.AreEqual(1, eastSideFaces.Count, "unoccluded sunlit overhang side must stay uniform and merge into 1 greedy quad");
+            for (int index = 0; index < eastSideFaces[0].Length; index++)
+            {
+                Assert.AreEqual(255, eastSideFaces[0][index].Sky);
             }
         }
 

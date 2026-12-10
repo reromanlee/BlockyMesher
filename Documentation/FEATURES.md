@@ -1,6 +1,6 @@
 ### Features
 
-`BlockyMesher` `3.2.0` is a data-oriented voxel engine for Unity `2022.3` LTS through Unity `6+`, engineered for WebGL2, Android (`ARM64` IL2CPP), desktop, and headless servers across URP and Built-in RP.
+`BlockyMesher` `3.2.1` is a data-oriented voxel engine for Unity `2022.3` LTS through Unity `6+`, engineered for WebGL2, Android (`ARM64` IL2CPP), desktop, and headless servers across URP and Built-in RP.
 
 ### Standalone and streamed landscapes
 

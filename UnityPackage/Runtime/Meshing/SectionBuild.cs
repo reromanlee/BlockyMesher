@@ -23,8 +23,6 @@ namespace reromanlee.BlockyMesher.Meshing
             return layout.Volume * (2 + 1 + 1 + 1 + 4) + layout.Area + 28;
         }
 
-        private static readonly LightConnectionTable SharedConnectionTable = LightConnectionTable.Create();
-
         public int2 ColumnPosition { get; private set; }
         public int SectionY { get; private set; }
         public JobHandle Handle { get; private set; }
@@ -138,7 +136,6 @@ namespace reromanlee.BlockyMesher.Meshing
                 FaceTextureLayers = faceTextureLayers,
                 FaceSurfaceStyles = faceSurfaceStyles,
                 LightPalette = lightPalette,
-                ConnectionTable = SharedConnectionTable,
                 HasSmoothLighting = settings.HasSmoothLighting,
                 IsGreedyMeshingEnabled = settings.IsGreedyMeshingEnabled,
                 Output = _meshData[0],

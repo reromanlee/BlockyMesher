@@ -468,28 +468,63 @@ namespace reromanlee.BlockyMesher.Tests
                     Object.DestroyImmediate(globalCapture);
                 }
 
-                // Open a dim tunnel so skylight reaches (2, 2, 2) at an intermediate level, then compare lightFalloff 0 vs 1.
+                // Open a dim tunnel from x = 0 so skylight tapers along x = 1..8, then verify convex darkness falloff and smooth floor blending.
                 BlockLighting.ResetDarkestLightColor();
                 registry.DarkestLightColor = Color.black;
-                landscape.Fill(new BoundsInt(0, 2, 2, 1, 1, 1), 0); // hole at x=0 -> x=2 has sky = 5 (or distance 3 -> 4/7)
-                landscape.SetBlock(new Vector3Int(5, 1, 2), 1);
+                landscape.Fill(new BoundsInt(0, 2, 2, 1, 1, 1), 0); // sky at x = 0 is 6; x = 5 is 1; x = 6+ is 0.
+                landscape.Fill(new BoundsInt(1, 1, 2, 8, 1, 1), 1);
                 landscape.CompleteRebuilds();
 
                 registry.LightFalloff = 0f;
-                Texture2D linearCapture = CaptureTopFace(new Vector3(5.5f, 4f, 2.5f));
+                Texture2D linearMidCapture = CaptureTopFace(new Vector3(3.5f, 4f, 2.5f));
+                Texture2D linearDimCapture = CaptureTopFace(new Vector3(5.5f, 4f, 2.5f));
+                registry.LightFalloff = 0.5f;
+                Texture2D quadraticMidCapture = CaptureTopFace(new Vector3(3.5f, 4f, 2.5f));
+                Texture2D quadraticDimCapture = CaptureTopFace(new Vector3(5.5f, 4f, 2.5f));
                 registry.LightFalloff = 1f;
-                Texture2D curvedCapture = CaptureTopFace(new Vector3(5.5f, 4f, 2.5f));
+                Texture2D cubicMidCapture = CaptureTopFace(new Vector3(3.5f, 4f, 2.5f));
                 try
                 {
-                    float linearBrightness = linearCapture.GetPixel(32, 32).r;
-                    float curvedBrightness = curvedCapture.GetPixel(32, 32).r;
-                    Assert.That(linearBrightness, Is.GreaterThan(0.05f).And.LessThan(0.95f));
-                    Assert.That(curvedBrightness, Is.GreaterThan(linearBrightness + 0.08f), "LightFalloff curve must lift dim mid-cave levels smoothly");
+                    float linearMid = linearMidCapture.GetPixel(32, 32).r;
+                    float quadraticMid = quadraticMidCapture.GetPixel(32, 32).r;
+                    float cubicMid = cubicMidCapture.GetPixel(32, 32).r;
+                    float linearDim = linearDimCapture.GetPixel(32, 32).r;
+                    float quadraticDim = quadraticDimCapture.GetPixel(32, 32).r;
+
+                    Assert.That(linearMid, Is.GreaterThan(0.35f).And.LessThan(0.85f));
+                    Assert.That(quadraticMid, Is.LessThan(linearMid - 0.10f), "Quadratic falloff must taper mid-cave levels smoothly downward");
+                    Assert.That(cubicMid, Is.LessThan(quadraticMid - 0.05f), "Higher LightFalloff must deepen convex darkness taper");
+                    Assert.That(cubicMid, Is.GreaterThan(0.02f), "Mid-cave light must stay visible under deep falloff");
+                    Assert.That(quadraticDim, Is.LessThan(linearDim * 0.5f), "Level 1 -> 0 transition must be much gentler under convex falloff than linear");
                 }
                 finally
                 {
-                    Object.DestroyImmediate(linearCapture);
-                    Object.DestroyImmediate(curvedCapture);
+                    Object.DestroyImmediate(linearMidCapture);
+                    Object.DestroyImmediate(linearDimCapture);
+                    Object.DestroyImmediate(quadraticMidCapture);
+                    Object.DestroyImmediate(quadraticDimCapture);
+                    Object.DestroyImmediate(cubicMidCapture);
+                }
+
+                // Verify smooth ambient floor blend keeps dim cave blocks strictly brighter than level-0 unlit blocks even when curved sky < darkestLightColor.
+                registry.DarkestLightColor = new Color(0.12f, 0.14f, 0.18f, 1f);
+                registry.LightFalloff = 0.5f;
+                Texture2D blendedMidCapture = CaptureTopFace(new Vector3(2.5f, 4f, 2.5f));
+                Texture2D blendedDimCapture = CaptureTopFace(new Vector3(4.5f, 4f, 2.5f));
+                Texture2D blendedDarkCapture = CaptureTopFace(new Vector3(7.5f, 4f, 2.5f));
+                try
+                {
+                    float blendedMid = blendedMidCapture.GetPixel(32, 32).r;
+                    float blendedDim = blendedDimCapture.GetPixel(32, 32).r;
+                    float blendedDark = blendedDarkCapture.GetPixel(32, 32).r;
+                    Assert.That(blendedMid, Is.GreaterThan(blendedDim + 0.08f), "Mid-cave must stay clearly brighter than dim cave");
+                    Assert.That(blendedDim, Is.GreaterThan(blendedDark + 0.015f), "Smooth floor blend must keep dim block distinct above darkestLightColor without hard clipping");
+                }
+                finally
+                {
+                    Object.DestroyImmediate(blendedMidCapture);
+                    Object.DestroyImmediate(blendedDimCapture);
+                    Object.DestroyImmediate(blendedDarkCapture);
                 }
             }
             finally
