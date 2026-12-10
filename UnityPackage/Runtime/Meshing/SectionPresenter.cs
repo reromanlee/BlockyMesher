@@ -18,6 +18,7 @@ namespace reromanlee.BlockyMesher.Meshing
     {
         public const MeshColliderCookingOptions CookingOptions = MeshColliderCookingOptions.UseFastMidphase;
         private const int MaxRetainedBoxColliders = 32;
+        private static readonly int SectionOriginPropertyId = Shader.PropertyToID("_SectionOrigin");
 
         public readonly GameObject GameObject;
 
@@ -25,6 +26,8 @@ namespace reromanlee.BlockyMesher.Meshing
         private readonly MeshRenderer _meshRenderer;
         private readonly List<BoxCollider> _boxColliders = new List<BoxCollider>();
         private Material[] _assignedMaterials;
+        private MaterialPropertyBlock _propertyBlock;
+        private bool _hasLocalSectionOrigin;
         private MeshCollider _meshCollider;
         private Mesh _collisionMesh;
         private JobHandle _cookingHandle;
@@ -61,16 +64,42 @@ namespace reromanlee.BlockyMesher.Meshing
             }
         }
 
-        public void Show(int3 sectionPosition)
+        public void Show(int3 sectionPosition, bool useLocalSectionOrigin = false)
         {
             Position = sectionPosition;
 #if UNITY_EDITOR
             GameObject.name = $"Section {sectionPosition.x} {sectionPosition.y} {sectionPosition.z}";
 #endif
             GameObject.transform.localPosition = (float3)(sectionPosition * SectionGrid.Size);
+            SetUseLocalSectionOrigin(useLocalSectionOrigin);
             if (!GameObject.activeSelf)
             {
                 GameObject.SetActive(true);
+            }
+        }
+
+        public void SetUseLocalSectionOrigin(bool useLocalSectionOrigin)
+        {
+            if (_meshRenderer == null)
+            {
+                return;
+            }
+            if (useLocalSectionOrigin)
+            {
+                if (_propertyBlock == null)
+                {
+                    _propertyBlock = new MaterialPropertyBlock();
+                }
+                _propertyBlock.SetVector(
+                    SectionOriginPropertyId,
+                    new Vector4(Position.x * SectionGrid.Size, Position.y * SectionGrid.Size, Position.z * SectionGrid.Size, 1f));
+                _meshRenderer.SetPropertyBlock(_propertyBlock);
+                _hasLocalSectionOrigin = true;
+            }
+            else if (_hasLocalSectionOrigin)
+            {
+                _meshRenderer.SetPropertyBlock(null);
+                _hasLocalSectionOrigin = false;
             }
         }
 

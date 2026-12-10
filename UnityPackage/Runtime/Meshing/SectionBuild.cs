@@ -92,6 +92,7 @@ namespace reromanlee.BlockyMesher.Meshing
             int sectionY,
             NativeArray<BlockDescriptor> blockDescriptors,
             NativeArray<byte> faceTextureLayers,
+            NativeArray<byte> faceSurfaceStyles,
             NativeArray<Color32> lightPalette,
             BuildSettings settings,
             ColliderMode colliderMode = ColliderMode.None)
@@ -135,6 +136,7 @@ namespace reromanlee.BlockyMesher.Meshing
                 BlockLight = _blockLight,
                 BlockDescriptors = blockDescriptors,
                 FaceTextureLayers = faceTextureLayers,
+                FaceSurfaceStyles = faceSurfaceStyles,
                 LightPalette = lightPalette,
                 ConnectionTable = SharedConnectionTable,
                 HasSmoothLighting = settings.HasSmoothLighting,

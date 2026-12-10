@@ -8,6 +8,7 @@ namespace reromanlee.BlockyMesher.Meshing
     /// <summary>
     /// Packed 12-byte vertex stored as three UNorm8x4 attributes.
     /// CornerAndFace packs corner index (bits 0..1), face direction (bits 2..4), and greedy flag (bit 5).
+    /// StyleIndex indexes deduplicated per-face variation and sub-biome tint LUT entries (0 = unstyled).
     /// </summary>
     [StructLayout(LayoutKind.Sequential)]
     internal struct SectionVertex
@@ -25,7 +26,7 @@ namespace reromanlee.BlockyMesher.Meshing
         public byte Layer;
         public byte Occlusion;
         public byte Sky;
-        public byte Unused;
+        public byte StyleIndex;
 
         public int CornerIndex => CornerAndFace & 3;
         public int FaceIndex => (CornerAndFace >> 2) & 7;
