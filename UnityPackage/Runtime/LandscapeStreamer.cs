@@ -5,6 +5,7 @@ using reromanlee.BlockyMesher.Common.Coordinates;
 using reromanlee.BlockyMesher.Common.Lifecycle;
 using reromanlee.BlockyMesher.Contracts;
 using reromanlee.BlockyMesher.Generation;
+using reromanlee.BlockyMesher.Rendering;
 using reromanlee.BlockyMesher.Storage;
 using Unity.Collections;
 using Unity.Jobs;
@@ -138,6 +139,10 @@ namespace reromanlee.BlockyMesher
             set
             {
                 generator = value;
+                if (generator != null)
+                {
+                    BlockSurface.SetDefaultWorldSeed(generator.seed);
+                }
                 UnloadAll(true);
             }
         }
@@ -301,6 +306,10 @@ namespace reromanlee.BlockyMesher
             _landscape.ShuttingDown += CancelGenerations;
             _landscape.RegisterMetricsContributor(this);
             _landscape.SetBuildPolicy(this);
+            if (generator != null)
+            {
+                BlockSurface.SetDefaultWorldSeed(generator.seed);
+            }
             _needsCandidateScan = true;
             _needsRangeRefresh = true;
             _isAttached = true;

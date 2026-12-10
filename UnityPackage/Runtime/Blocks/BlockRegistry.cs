@@ -10,8 +10,8 @@ using UnityEngine.Rendering;
 namespace reromanlee.BlockyMesher.Blocks
 {
     /// <summary>
-    /// Registry of block definitions, texture arrays, and shared render-pass materials for landscapes.
-    /// Landscapes sharing a registry share its material instances for batching.
+    /// Registry of block definitions, texture arrays, surface variation/tint LUTs, and shared render-pass materials
+    /// for landscapes. Landscapes sharing a registry share its material instances for batching.
     /// </summary>
     [CreateAssetMenu(fileName = "BlockRegistry", menuName = "BlockyMesher/Block Registry")]
     public sealed class BlockRegistry : ScriptableObject
@@ -21,16 +21,224 @@ namespace reromanlee.BlockyMesher.Blocks
         /// <summary>WebGL 2 guarantees 256 Texture2DArray layers, and vertices pack the layer index into a byte.</summary>
         public const int MaxTextureLayers = 256;
 
+        /// <summary>Style index 0 is reserved for unstyled faces; 1..255 hold unique active variation/tint profiles.</summary>
+        public const int MaxSurfaceStyles = 255;
+
         public const string ShaderName = "reromanlee/BlockyMesher/Blocks";
         public const string CrackShaderName = "reromanlee/BlockyMesher/Crack";
         public const string AmbientOcclusionTexturePath = "Packages/com.reromanlee.blockymesher/Runtime/Rendering/Textures/BlockOcclusion.png";
         public const string CrackTexturesPath = "Packages/com.reromanlee.blockymesher/Runtime/Rendering/Textures/BlockBreaking.png";
 
+        internal const string VariationKeyword = "_BLOCK_VARIATION_ON";
+        internal const string TintKeyword = "_BLOCK_TINT_ON";
+
         private const int RenderPassCount = 3;
         private const int PassMaskCombinationCount = 1 << RenderPassCount;
+        private const int GradientLutWidth = 64;
+        private const int StyleLutWidth = 2;
+
+        private const byte StyleFlagTexelOffset = 1 << 2;
+        private const byte StyleFlagSnapToBlocks = 1 << 3;
+        private const byte StyleFlagHasTint = 1 << 4;
+
+        private struct SurfaceStyleEntry : IEquatable<SurfaceStyleEntry>
+        {
+            public byte Flags;
+            public byte VariantCount;
+            public byte BrightnessJitter;
+            public byte TintStrength;
+            public byte TintScaleBlocks;
+            public byte VerticalInfluence;
+            public byte TintRowIndex;
+
+            public bool HasVariation => (Flags & 3) != 0
+                || (Flags & StyleFlagTexelOffset) != 0
+                || VariantCount > 1
+                || BrightnessJitter > 0;
+
+            public bool HasTint => (Flags & StyleFlagHasTint) != 0 && TintRowIndex > 0 && TintStrength > 0;
+
+            public bool Equals(SurfaceStyleEntry other)
+            {
+                return Flags == other.Flags
+                    && VariantCount == other.VariantCount
+                    && BrightnessJitter == other.BrightnessJitter
+                    && TintStrength == other.TintStrength
+                    && TintScaleBlocks == other.TintScaleBlocks
+                    && VerticalInfluence == other.VerticalInfluence
+                    && TintRowIndex == other.TintRowIndex;
+            }
+
+            public override bool Equals(object obj) => obj is SurfaceStyleEntry other && Equals(other);
+
+            public override int GetHashCode()
+            {
+                unchecked
+                {
+                    int hash = Flags;
+                    hash = (hash * 397) ^ VariantCount;
+                    hash = (hash * 397) ^ BrightnessJitter;
+                    hash = (hash * 397) ^ TintStrength;
+                    hash = (hash * 397) ^ TintScaleBlocks;
+                    hash = (hash * 397) ^ VerticalInfluence;
+                    hash = (hash * 397) ^ TintRowIndex;
+                    return hash;
+                }
+            }
+        }
+
+        private sealed class CompiledSurfaceStyles
+        {
+            public readonly List<SurfaceStyleEntry> Styles = new List<SurfaceStyleEntry>();
+            public readonly List<Color32[]> GradientRows = new List<Color32[]>();
+            public readonly Dictionary<SurfaceStyleEntry, byte> StyleLookup = new Dictionary<SurfaceStyleEntry, byte>();
+            public bool HasAnyVariation;
+            public bool HasAnyTint;
+            public int OverflowStyleCount;
+            public int OverflowGradientCount;
+
+            public CompiledSurfaceStyles()
+            {
+                Styles.Add(new SurfaceStyleEntry
+                {
+                    VariantCount = 1,
+                    TintScaleBlocks = (byte)BlockSubBiomeTint.DefaultScaleBlocks,
+                });
+                var whiteRow = new Color32[GradientLutWidth];
+                for (int index = 0; index < GradientLutWidth; index++)
+                {
+                    whiteRow[index] = new Color32(255, 255, 255, 255);
+                }
+                GradientRows.Add(whiteRow);
+            }
+
+            public byte RegisterFace(BlockDefinition block, FaceDirection face)
+            {
+                BlockVariationMode mode = block.textureVariation.ModeFor(face);
+                bool hasTexelOffset = block.textureVariation.HasTexelOffsetOn(face);
+                int variantCount = block.textureVariation.VariantCountOn(face);
+                byte jitterByte = (byte)Mathf.Clamp(
+                    Mathf.RoundToInt((block.textureVariation.EffectiveBrightnessJitter / BlockTextureVariation.MaxBrightnessJitter) * 255f),
+                    0,
+                    255);
+
+                bool hasTint = block.subBiomeTint.AppliesTo(face);
+                byte tintStrengthByte = hasTint ? (byte)Mathf.Clamp(Mathf.RoundToInt(block.subBiomeTint.EffectiveStrength * 255f), 0, 255) : (byte)0;
+                if (tintStrengthByte == 0)
+                {
+                    hasTint = false;
+                }
+
+                if (mode == BlockVariationMode.None && !hasTexelOffset && variantCount <= 1 && jitterByte == 0 && !hasTint)
+                {
+                    return 0;
+                }
+
+                byte tintRowIndex = 0;
+                if (hasTint)
+                {
+                    tintRowIndex = RegisterGradient(block.subBiomeTint);
+                    if (tintRowIndex == 0)
+                    {
+                        hasTint = false;
+                        tintStrengthByte = 0;
+                    }
+                }
+
+                if (mode == BlockVariationMode.None && !hasTexelOffset && variantCount <= 1 && jitterByte == 0 && !hasTint)
+                {
+                    return 0;
+                }
+
+                byte flags = (byte)(((int)mode & 3)
+                    | (hasTexelOffset ? StyleFlagTexelOffset : 0)
+                    | (hasTint && block.subBiomeTint.isSnappedToBlocks ? StyleFlagSnapToBlocks : 0)
+                    | (hasTint ? StyleFlagHasTint : 0));
+
+                var entry = new SurfaceStyleEntry
+                {
+                    Flags = flags,
+                    VariantCount = (byte)Mathf.Clamp(variantCount, 1, BlockTextureVariation.MaxVariantCount),
+                    BrightnessJitter = jitterByte,
+                    TintStrength = tintStrengthByte,
+                    TintScaleBlocks = (byte)Mathf.Clamp(Mathf.RoundToInt(block.subBiomeTint.EffectiveScaleBlocks), 1, 255),
+                    VerticalInfluence = hasTint ? (byte)Mathf.Clamp(Mathf.RoundToInt(block.subBiomeTint.EffectiveVerticalInfluence * 255f), 0, 255) : (byte)0,
+                    TintRowIndex = tintRowIndex,
+                };
+
+                if (StyleLookup.TryGetValue(entry, out byte existingIndex))
+                {
+                    return existingIndex;
+                }
+
+                if (Styles.Count > MaxSurfaceStyles)
+                {
+                    OverflowStyleCount++;
+                    return 0;
+                }
+
+                byte assignedIndex = (byte)Styles.Count;
+                Styles.Add(entry);
+                StyleLookup.Add(entry, assignedIndex);
+                if (entry.HasVariation)
+                {
+                    HasAnyVariation = true;
+                }
+                if (entry.HasTint)
+                {
+                    HasAnyTint = true;
+                }
+                return assignedIndex;
+            }
+
+            private byte RegisterGradient(BlockSubBiomeTint tint)
+            {
+                var sampled = new Color32[GradientLutWidth];
+                for (int index = 0; index < GradientLutWidth; index++)
+                {
+                    sampled[index] = tint.Evaluate(index / (float)(GradientLutWidth - 1));
+                }
+
+                for (int rowIndex = 1; rowIndex < GradientRows.Count; rowIndex++)
+                {
+                    if (AreRowsEqual(GradientRows[rowIndex], sampled))
+                    {
+                        return (byte)rowIndex;
+                    }
+                }
+
+                if (GradientRows.Count > MaxSurfaceStyles)
+                {
+                    OverflowGradientCount++;
+                    return 0;
+                }
+
+                byte assignedRow = (byte)GradientRows.Count;
+                GradientRows.Add(sampled);
+                return assignedRow;
+            }
+
+            private static bool AreRowsEqual(Color32[] left, Color32[] right)
+            {
+                for (int index = 0; index < GradientLutWidth; index++)
+                {
+                    if (left[index].r != right[index].r
+                        || left[index].g != right[index].g
+                        || left[index].b != right[index].b
+                        || left[index].a != right[index].a)
+                    {
+                        return false;
+                    }
+                }
+                return true;
+            }
+        }
 
         private static readonly int TexturesPropertyId = Shader.PropertyToID("_Textures");
         private static readonly int OcclusionPropertyId = Shader.PropertyToID("_Occlusion");
+        private static readonly int SurfaceStyleDataPropertyId = Shader.PropertyToID("_SurfaceStyleData");
+        private static readonly int TintGradientsPropertyId = Shader.PropertyToID("_TintGradients");
+        private static readonly int RegistryWorldSeedPropertyId = Shader.PropertyToID("_RegistryWorldSeed");
         private static readonly int OcclusionStrengthPropertyId = Shader.PropertyToID("_OcclusionStrength");
         private static readonly int DirectionalShadingPropertyId = Shader.PropertyToID("_DirectionalShading");
         private static readonly int MinimumLightPropertyId = Shader.PropertyToID("_MinimumLight");
@@ -80,9 +288,23 @@ namespace reromanlee.BlockyMesher.Blocks
         [Tooltip("Alpha cutoff threshold for Cutout render-pass blocks.")]
         [Range(0f, 1f)] public float alphaCutoff = 0.5f;
 
+        [Header("Surface Variation and Sub-Biome Tint")]
+        [Tooltip("Enable GPU per-block texture variation (orientation, texel shift, multi-tile variants, jitter). Disable on low-end devices to strip variation shader cost to zero.")]
+        public bool isTextureVariationEnabled = true;
+
+        [Tooltip("Enable seeded GPU sub-biome Gradient tinting. Disable on low-end devices to strip tint shader cost to zero.")]
+        public bool isSubBiomeTintEnabled = true;
+
+        [Tooltip("Optional per-registry world seed for surface variation and sub-biome tinting (0 inherits TerrainGenerator.seed or BlockSurface.WorldSeed).")]
+        public uint worldSeed;
+
         // Unity serializes private fields across script reloads; keep transient runtime caches non-serialized.
         [NonSerialized] private Material[] materials;
         [NonSerialized] private readonly Material[][] materialsByPasses = new Material[PassMaskCombinationCount][];
+        [NonSerialized] private Texture2D surfaceStyleDataTexture;
+        [NonSerialized] private Texture2D tintGradientsTexture;
+        [NonSerialized] private bool? variationQualityOverride;
+        [NonSerialized] private bool? tintQualityOverride;
         [NonSerialized] private bool hasLoggedMissingShader;
 
         public float OcclusionStrength
@@ -145,12 +367,46 @@ namespace reromanlee.BlockyMesher.Blocks
             }
         }
 
+        public bool IsTextureVariationEnabled
+        {
+            get => isTextureVariationEnabled;
+            set
+            {
+                isTextureVariationEnabled = value;
+                ApplyMaterialSettings();
+            }
+        }
+
+        public bool IsSubBiomeTintEnabled
+        {
+            get => isSubBiomeTintEnabled;
+            set
+            {
+                isSubBiomeTintEnabled = value;
+                ApplyMaterialSettings();
+            }
+        }
+
+        public uint WorldSeed
+        {
+            get => worldSeed;
+            set
+            {
+                worldSeed = value;
+                ApplyMaterialSettings();
+            }
+        }
+
+        internal Texture2D SurfaceStyleDataTexture => surfaceStyleDataTexture;
+        internal Texture2D TintGradientsTexture => tintGradientsTexture;
+
         /// <summary>Returns configuration problems that cause rendering or persistence errors; empty when valid.</summary>
         public List<string> Validate()
         {
             var problems = new List<string>();
             var owners = new Dictionary<int, BlockDefinition>();
             var lightColors = new HashSet<uint>();
+            var compiledStyles = new CompiledSurfaceStyles();
 
             if (textures != null)
             {
@@ -202,6 +458,16 @@ namespace reromanlee.BlockyMesher.Blocks
                         {
                             problems.Add($"{block.name}: {face} texture layer {layer} doesn't exist, the texture array has {layerCount} layers.");
                         }
+                        else
+                        {
+                            int variantCount = block.textureVariation.VariantCountOn(face);
+                            if (variantCount > 1 && layer + variantCount > layerCount)
+                            {
+                                problems.Add($"{block.name}: {face} uses {variantCount} texture variants starting at layer {layer}, exceeding the {layerCount} available texture layers.");
+                            }
+                        }
+
+                        compiledStyles.RegisterFace(block, face);
                     }
 
                     if (block.emissionLevel > 0)
@@ -214,6 +480,14 @@ namespace reromanlee.BlockyMesher.Blocks
             if (lightColors.Count > MaxLightColors)
             {
                 problems.Add($"{lightColors.Count} different light colors are used, but a registry holds up to {MaxLightColors}.");
+            }
+            if (compiledStyles.OverflowStyleCount > 0)
+            {
+                problems.Add($"More than {MaxSurfaceStyles} unique block face surface styles are configured in one registry.");
+            }
+            if (compiledStyles.OverflowGradientCount > 0)
+            {
+                problems.Add($"More than {MaxSurfaceStyles} unique sub-biome tint gradients are configured in one registry.");
             }
             return problems;
         }
@@ -260,6 +534,7 @@ namespace reromanlee.BlockyMesher.Blocks
                 palette.Add(PackColor(Color.white));
             }
 
+            var compiledStyles = new CompiledSurfaceStyles();
             var table = new BlockLookupTable(maxId + 1, palette.Count, allocator);
             for (int colorIndex = 0; colorIndex < palette.Count; colorIndex++)
             {
@@ -299,9 +574,16 @@ namespace reromanlee.BlockyMesher.Blocks
                 int baseFaceOffset = block.id * FaceDirections.Count;
                 for (int faceIndex = 0; faceIndex < FaceDirections.Count; faceIndex++)
                 {
-                    int layer = block.textures[(FaceDirection)faceIndex];
+                    FaceDirection face = (FaceDirection)faceIndex;
+                    int layer = block.textures[face];
                     table.FaceTextureLayers[baseFaceOffset + faceIndex] = (byte)Mathf.Clamp(layer, 0, MaxTextureLayers - 1);
+                    table.FaceSurfaceStyles[baseFaceOffset + faceIndex] = compiledStyles.RegisterFace(block, face);
                 }
+            }
+
+            if (materials != null)
+            {
+                SyncSurfaceLookupsToMaterials(compiledStyles);
             }
             return table;
         }
@@ -317,18 +599,32 @@ namespace reromanlee.BlockyMesher.Blocks
             return materials[passIndex];
         }
 
-        /// <summary>Pushes current texture references and shading controls to all active shared materials.</summary>
+        /// <summary>Applies optional global quality overrides forwarded downward by root orchestrators.</summary>
+        internal void ApplyQualityOverrides(bool? variationOverride, bool? tintOverride)
+        {
+            variationQualityOverride = variationOverride;
+            tintQualityOverride = tintOverride;
+            ApplyMaterialSettings();
+        }
+
+        /// <summary>Pushes current texture references, surface LUTs, keywords, and shading controls to all active shared materials.</summary>
         public void ApplyMaterialSettings()
         {
             if (materials == null)
             {
                 return;
             }
+
+            CompiledSurfaceStyles compiledStyles = CompileSurfaceStyles();
+            SyncSurfaceLookupsToMaterials(compiledStyles);
+
             float clampedOcclusion = Mathf.Clamp01(occlusionStrength);
             float clampedDirectional = Mathf.Clamp01(directionalShading);
             float clampedMinimum = Mathf.Clamp01(minimumLight);
             float clampedFalloff = Mathf.Clamp01(lightFalloff);
             float clampedCutoff = Mathf.Clamp01(alphaCutoff);
+            Vector4 packedSeed = PackRegistrySeed(worldSeed);
+
             for (int passIndex = 0; passIndex < materials.Length; passIndex++)
             {
                 Material material = materials[passIndex];
@@ -344,6 +640,7 @@ namespace reromanlee.BlockyMesher.Blocks
                 material.SetColor(DarkestLightColorPropertyId, darkestLightColor);
                 material.SetFloat(LightFalloffPropertyId, clampedFalloff);
                 material.SetFloat(CutoffPropertyId, clampedCutoff);
+                material.SetVector(RegistryWorldSeedPropertyId, packedSeed);
             }
         }
 
@@ -379,6 +676,120 @@ namespace reromanlee.BlockyMesher.Blocks
                 materialsByPasses[maskedPasses] = cached;
             }
             return cached;
+        }
+
+        private CompiledSurfaceStyles CompileSurfaceStyles()
+        {
+            var compiledStyles = new CompiledSurfaceStyles();
+            var seenIds = new HashSet<int>();
+            if (blocks != null)
+            {
+                for (int blockIndex = 0; blockIndex < blocks.Length; blockIndex++)
+                {
+                    BlockDefinition block = blocks[blockIndex];
+                    if (block == null || block.id < 1 || block.id > BlockDefinition.MaxId || !seenIds.Add(block.id))
+                    {
+                        continue;
+                    }
+                    for (int faceIndex = 0; faceIndex < FaceDirections.Count; faceIndex++)
+                    {
+                        compiledStyles.RegisterFace(block, (FaceDirection)faceIndex);
+                    }
+                }
+            }
+            return compiledStyles;
+        }
+
+        private void SyncSurfaceLookupsToMaterials(CompiledSurfaceStyles compiledStyles)
+        {
+            if (materials == null || !UnityObjectLifecycle.IsGraphicsDeviceAvailable)
+            {
+                return;
+            }
+
+            UploadSurfaceStyleTexture(compiledStyles.Styles);
+            UploadTintGradientTexture(compiledStyles.GradientRows);
+
+            bool shouldEnableVariation = (variationQualityOverride ?? isTextureVariationEnabled) && compiledStyles.HasAnyVariation;
+            bool shouldEnableTint = (tintQualityOverride ?? isSubBiomeTintEnabled) && compiledStyles.HasAnyTint;
+
+            for (int passIndex = 0; passIndex < materials.Length; passIndex++)
+            {
+                Material material = materials[passIndex];
+                if (material == null)
+                {
+                    continue;
+                }
+                material.SetTexture(SurfaceStyleDataPropertyId, surfaceStyleDataTexture);
+                material.SetTexture(TintGradientsPropertyId, tintGradientsTexture);
+                if (shouldEnableVariation)
+                {
+                    material.EnableKeyword(VariationKeyword);
+                }
+                else
+                {
+                    material.DisableKeyword(VariationKeyword);
+                }
+                if (shouldEnableTint)
+                {
+                    material.EnableKeyword(TintKeyword);
+                }
+                else
+                {
+                    material.DisableKeyword(TintKeyword);
+                }
+            }
+        }
+
+        private void UploadSurfaceStyleTexture(List<SurfaceStyleEntry> styles)
+        {
+            int height = Mathf.Max(1, styles.Count);
+            if (surfaceStyleDataTexture == null || surfaceStyleDataTexture.height != height)
+            {
+                UnityObjectLifecycle.Destroy(surfaceStyleDataTexture);
+                surfaceStyleDataTexture = new Texture2D(StyleLutWidth, height, TextureFormat.RGBA32, false, true)
+                {
+                    name = $"{name} (SurfaceStyleData)",
+                    filterMode = FilterMode.Point,
+                    wrapMode = TextureWrapMode.Clamp,
+                    hideFlags = UnityObjectLifecycle.TransientAssetHideFlags,
+                };
+            }
+
+            var pixels = new Color32[StyleLutWidth * height];
+            for (int rowIndex = 0; rowIndex < styles.Count; rowIndex++)
+            {
+                SurfaceStyleEntry entry = styles[rowIndex];
+                int basePixel = rowIndex * StyleLutWidth;
+                pixels[basePixel] = new Color32(entry.Flags, entry.VariantCount, entry.BrightnessJitter, entry.TintStrength);
+                pixels[basePixel + 1] = new Color32(entry.TintScaleBlocks, entry.VerticalInfluence, entry.TintRowIndex, 255);
+            }
+            surfaceStyleDataTexture.SetPixels32(pixels);
+            surfaceStyleDataTexture.Apply(false, false);
+        }
+
+        private void UploadTintGradientTexture(List<Color32[]> gradientRows)
+        {
+            int height = Mathf.Max(1, gradientRows.Count);
+            if (tintGradientsTexture == null || tintGradientsTexture.height != height)
+            {
+                UnityObjectLifecycle.Destroy(tintGradientsTexture);
+                tintGradientsTexture = new Texture2D(GradientLutWidth, height, TextureFormat.RGBA32, false, false)
+                {
+                    name = $"{name} (TintGradients)",
+                    filterMode = FilterMode.Bilinear,
+                    wrapMode = TextureWrapMode.Clamp,
+                    hideFlags = UnityObjectLifecycle.TransientAssetHideFlags,
+                };
+            }
+
+            var pixels = new Color32[GradientLutWidth * height];
+            for (int rowIndex = 0; rowIndex < gradientRows.Count; rowIndex++)
+            {
+                Array.Copy(gradientRows[rowIndex], 0, pixels, rowIndex * GradientLutWidth, GradientLutWidth);
+            }
+            tintGradientsTexture.SetPixels32(pixels);
+            tintGradientsTexture.Apply(false, false);
         }
 
         private bool EnsureMaterials()
@@ -456,6 +867,10 @@ namespace reromanlee.BlockyMesher.Blocks
                 }
                 materials = null;
             }
+            UnityObjectLifecycle.Destroy(surfaceStyleDataTexture);
+            surfaceStyleDataTexture = null;
+            UnityObjectLifecycle.Destroy(tintGradientsTexture);
+            tintGradientsTexture = null;
             Array.Clear(materialsByPasses, 0, materialsByPasses.Length);
         }
 
@@ -522,7 +937,23 @@ namespace reromanlee.BlockyMesher.Blocks
         private void OnDisable()
         {
             ReleaseMaterials();
+            variationQualityOverride = null;
+            tintQualityOverride = null;
             hasLoggedMissingShader = false;
+        }
+
+        private static Vector4 PackRegistrySeed(uint seed)
+        {
+            uint hash = seed ^ 0x9E3779B9u;
+            hash ^= hash >> 16;
+            hash *= 0x85EBCA6Bu;
+            hash ^= hash >> 13;
+            hash *= 0xC2B2AE35u;
+            hash ^= hash >> 16;
+            float offsetX = (hash & 0x3FFFu) * 0.137f;
+            float offsetZ = ((hash >> 14) & 0x3FFFu) * 0.173f;
+            float seedLow = hash & 0xFFFFu;
+            return new Vector4(offsetX, offsetZ, seedLow, seed != 0u ? 1f : 0f);
         }
 
         private static uint PackColor(Color color)

@@ -29,7 +29,10 @@ Material:
         m_Scale: {x: 400, y: 400}
         m_Offset: {x: 0, y: 0}
     m_Ints: []
-    m_Floats: []
+    m_Floats:
+    - _DetailBlend: 0.5
+    - _DetailScale: 0.618
+    - _SubBiomeTint: 0.12
     m_Colors:
     - _BaseColor: {r: 0.21, g: 0.5, b: 0.74, a: 1}
   m_BuildTextureStacks: []

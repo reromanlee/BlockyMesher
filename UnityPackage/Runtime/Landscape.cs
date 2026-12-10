@@ -334,11 +334,13 @@ namespace reromanlee.BlockyMesher
 
         public void CompleteRebuilds()
         {
+            _scheduler?.SetUseLocalSectionOrigin(IsNonIdentityTransform());
             _scheduler?.CompleteAll();
         }
 
         public void Rebuild()
         {
+            _scheduler?.SetUseLocalSectionOrigin(IsNonIdentityTransform());
             _scheduler?.MarkAllDirty();
             RebuildIfEditing();
         }
@@ -550,6 +552,7 @@ namespace reromanlee.BlockyMesher
                 return;
             }
             _clock.Begin();
+            _scheduler.SetUseLocalSectionOrigin(IsNonIdentityTransform());
             _scheduler.Focus = FocusOverride ?? ResolveCameraFocus();
             _scheduler.Update();
             _buildRate.Sample(_scheduler.BuildsFinished);
@@ -602,9 +605,13 @@ namespace reromanlee.BlockyMesher
                 return;
             }
             BlockLighting.Apply();
+            BlockSurface.Apply();
+            BlockSurface.Changed += HandleSurfaceSettingsChanged;
+            registry.ApplyQualityOverrides(BlockSurface.TextureVariationOverride, BlockSurface.SubBiomeTintOverride);
             _table = registry.Bake(Allocator.Persistent);
             _storage = new BlockStorage(sectionsPerColumn, _table.Blocks);
             _scheduler = new SectionBuildScheduler(transform, _storage, _table, registry, _clock);
+            _scheduler.SetUseLocalSectionOrigin(IsNonIdentityTransform());
             ApplySettings(false);
             if (pattern != null)
             {
@@ -616,6 +623,7 @@ namespace reromanlee.BlockyMesher
 
         private void Shutdown()
         {
+            BlockSurface.Changed -= HandleSurfaceSettingsChanged;
             ShuttingDown?.Invoke();
             _crackOverlay?.Dispose();
             _crackOverlay = null;
@@ -628,6 +636,21 @@ namespace reromanlee.BlockyMesher
                 _table.Dispose();
             }
             _cachedMainCamera = null;
+        }
+
+        private void HandleSurfaceSettingsChanged()
+        {
+            if (registry != null)
+            {
+                registry.ApplyQualityOverrides(BlockSurface.TextureVariationOverride, BlockSurface.SubBiomeTintOverride);
+            }
+        }
+
+        private bool IsNonIdentityTransform()
+        {
+            return transform.position != Vector3.zero
+                || transform.rotation != Quaternion.identity
+                || transform.lossyScale != Vector3.one;
         }
 
         private void Restart()
@@ -678,6 +701,7 @@ namespace reromanlee.BlockyMesher
         {
             if (!Application.isPlaying && _batchDepth == 0)
             {
+                _scheduler?.SetUseLocalSectionOrigin(IsNonIdentityTransform());
                 _scheduler?.CompleteAll();
             }
         }

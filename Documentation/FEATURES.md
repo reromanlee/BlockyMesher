@@ -1,6 +1,6 @@
 ### Features
 
-`BlockyMesher` `3.1.0` is a data-oriented voxel engine for Unity `2022.3` LTS through Unity `6+`, engineered for WebGL2, Android (`ARM64` IL2CPP), desktop, and headless servers across URP and Built-in RP.
+`BlockyMesher` `3.2.0` is a data-oriented voxel engine for Unity `2022.3` LTS through Unity `6+`, engineered for WebGL2, Android (`ARM64` IL2CPP), desktop, and headless servers across URP and Built-in RP.
 
 ### Standalone and streamed landscapes
 
@@ -15,6 +15,13 @@
 2. `12`-byte `SectionVertex` and configurable neighborhood gather: packs section coordinates, `CornerAndFace`, colored block light, texture layer, AO case, and normalized `UNorm8` skylight into three `UNorm8x4` attributes; `BlockStorage.CopyNeighborhood` copies only the active `(16 + 2 * (LightLevels + 1))^3` halo (`32^3`, `289.0 KB` per `SectionBuild` at default `7` levels; up to `48^3` at `15` levels).
 3. Immediate VRAM reclaim and auto-compaction: `SectionPresenter.Hide()` destroys non-readable GPU meshes immediately upon pooling, and `BlockStorage.TryCompact` reclaims `8 KB` mixed-section arrays automatically when edits return a section to uniform.
 4. Mobile GLES3 and WebGL2 AO safety: `BlockShader.shader` samples mipmap-free `BlockOcclusion.png` at explicit mip `0` (`SAMPLE_TEXTURE2D_ARRAY_LOD` / `UNITY_SAMPLE_TEX2DARRAY_LOD`) inside the `Occlusion > 0` branch so non-uniform derivatives never corrupt pixels on Adreno or Mali GPUs.
+
+### GPU texture variation and seeded sub-biome tinting
+
+1. Per-block anti-tiling (`BlockTextureVariation`): configure distinct `topBottomMode` and `sideMode` (`None`, `MirrorHorizontal`, `Rotate90`, `RotateAndMirror`), optional crisp texel-snapped UV offset (`hasTexelOffset` + `texelOffsetFaces`, turning `1` seamless `16x16` tile into up to `2,048` crisp pixel variations), consecutive multi-tile variant slices (`variantCount` `1..16` + `variantFaces`), and subtle `brightnessJitter` (`0..0.25`) while keeping `SectionVertex` at `12 B` and `100%` of greedy quad merging intact.
+2. Seeded sub-biome `Gradient` tinting (`BlockSubBiomeTint`): author multi-key Unity `Gradient`s per block with face masks (`BlockFaceMask`), `strength`, `scaleBlocks` (`1..255`), optional `verticalInfluence` (`0..1`), and smooth vs block-snapped (`isSnappedToBlocks`) stepping. `BlockRegistry` bakes active styles into tiny transient LUT textures (`_SurfaceStyleData` fetched once per vertex, `_TintGradients` sampled at explicit LOD `0` on tinted fragments only) driven by lightweight integer-hashed 2D value noise with `0 B` world/block storage growth.
+3. Zero-cost quality toggles and moving-landscape stability: `BlockRegistry.IsTextureVariationEnabled`, `BlockRegistry.IsSubBiomeTintEnabled`, and global `BlockSurface` overrides (`TextureVariationOverride`, `SubBiomeTintOverride`, `WorldSeed`, auto-synced from `TerrainGenerator.seed`) strip `_BLOCK_VARIATION_ON` and `_BLOCK_TINT_ON` shader variants completely when disabled or unused; non-identity moving `Landscape` instances lock variation and tint via `_SectionOrigin` while static identity terrain keeps `0` `MaterialPropertyBlock`s and `100%` URP SRP Batcher compatibility.
+4. Mipmap seam protection and ocean ripples: `BlockShader.shader` captures `ddx`/`ddy` uniformly before UV transforms and samples via `SampleGrad` across URP Forward, URP `DepthOnly` cutout parity, and Built-in RP Forward; `Samples~/Raft/Water.shader` blends dual-scale rotated counter-drifting ripples with subtle ocean tint drift to eliminate visible water tiling.
 
 ### 3D extruded pixel items
 

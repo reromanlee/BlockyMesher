@@ -26,6 +26,26 @@ BlockLighting.DarkestLightColor = new Color(0.05f, 0.07f, 0.11f, 1f);
 BlockLighting.ResetDarkestLightColor();
 ```
 
+### Surface texture variation and sub-biome tinting
+
+1. Configure `BlockDefinition.textureVariation` per block (or click `Isotropic Preset` / `Grass-Like Preset` in `BlockDefinitionEditor`): set `topBottomMode` and `sideMode` independently (`MirrorHorizontal` keeps directional grass overhangs or plank seams upright while `RotateAndMirror` + `hasTexelOffset` gives up to `2,048` crisp pixel-aligned arrangements from `1` seamless `16x16` tile), set `variantCount` (`1..16`) to cycle consecutive `Texture2DArray` slices, and add optional `brightnessJitter` (`0..0.25`).
+2. Configure `BlockDefinition.subBiomeTint` per block: enable `isEnabled`, select `faces` (`BlockFaceMask.Up` for Grass so dirt faces stay untinted), edit the Unity `Gradient`, and tune `strength` (`0..1`), `scaleBlocks` (`1..255`), `verticalInfluence` (`0..1`), and `isSnappedToBlocks` (`false` for smooth organic sub-biomes, `true` for crisp Minecraft-style block stepping).
+3. Control world seed and low-end WebGL/Android quality toggles at runtime with `0` mesh rebuilds: `LandscapeStreamer` automatically syncs `TerrainGenerator.seed` into `BlockSurface`, while games can toggle `BlockRegistry.IsTextureVariationEnabled` / `IsSubBiomeTintEnabled` or global `BlockSurface.TextureVariationOverride` / `SubBiomeTintOverride` (`false` strips `_BLOCK_VARIATION_ON` / `_BLOCK_TINT_ON` shader variants to `0` GPU overhead).
+
+```csharp
+using reromanlee.BlockyMesher.Rendering;
+
+// Override deterministic variation and sub-biome noise seed globally (0 rebuilds)
+BlockSurface.WorldSeed = 424242u;
+
+// Low-end WebGL / Android quality preset: strip variation and tint shader paths globally
+BlockSurface.TextureVariationOverride = false;
+BlockSurface.SubBiomeTintOverride = false;
+
+// Hand control back to each BlockRegistry Inspector toggle
+BlockSurface.ResetQualityOverrides();
+```
+
 ### Standalone landscapes, streaming, and gameplay events
 
 Attach `Landscape` to any `GameObject`, assign `registry`, set `sectionsPerColumn` (`1` section = `16` blocks), and choose `ColliderMode.Boxes` for `Rigidbody` vessels or `ColliderMode.Mesh` for static terrain. Add `LandscapeStreamer` with a `TerrainGenerator` (for example `NoiseTerrainStep`) for endless worlds.
@@ -252,10 +272,10 @@ Import `Infinite Terrain`, `Raft`, and `Item Showcase` from `Package Manager > B
 | `CloudLayer` | `reromanlee.BlockyMesher` | Infinite animated sky cloud layer (`RenderMode`, `AltitudeMeters`, `CellSizeMeters`, `ThicknessMeters`, `ViewRadiusCells`, `DriftSpeedMetersPerSecond`, `Step`, `SetPatternMask`) |
 | `ItemMeshBuilder`, `ItemMeshWorkspace` | `Items` | Burst greedy 3D item extrusion (`Build`, `BuildInto`, `0 B` steady-state workspace) |
 | `CloudPatternMask`, `CloudMeshWorkspace` | `Clouds` | Seamless periodic cloud mask and `0 B` Burst sliding-window cloud mesher |
-| `BlockDefinition`, `BlockRegistry` | `Contracts`, `Blocks` | Block metadata assets (`emissionLevel` `0..15`), texture/occlusion/crack arrays, validation, shader controls (`OcclusionStrength`, `DirectionalShading`, `MinimumLight`, `DarkestLightColor`, `LightFalloff`, `AlphaCutoff`, `GetMaterial`) |
+| `BlockDefinition`, `BlockRegistry` | `Contracts`, `Blocks` | Block metadata assets (`emissionLevel` `0..15`, `BlockTextureVariation`, `BlockSubBiomeTint`), texture/occlusion/crack/LUT arrays, validation, shader controls (`OcclusionStrength`, `DirectionalShading`, `MinimumLight`, `DarkestLightColor`, `LightFalloff`, `AlphaCutoff`, `IsTextureVariationEnabled`, `IsSubBiomeTintEnabled`, `WorldSeed`, `GetMaterial`) |
 | `BlockPattern` | `Storage` | Bit-packed 3D block asset (`Create`, `GetBlock`, `CopyTo`, `GetBlocks`) |
 | `TerrainGenerator`, `GenerationStep`, `NoiseTerrainStep` | `Generation` | Deterministic Burst column generation chain |
-| `BlockLighting` | `Rendering` | Global `SkyColor` and `DarkestLightColor` (`ResetDarkestLightColor`) shared across terrain, 3D items, and sky clouds |
+| `BlockLighting`, `BlockSurface` | `Rendering` | Global `SkyColor`, `DarkestLightColor`, `WorldSeed`, and runtime `TextureVariationOverride`/`SubBiomeTintOverride` quality switches (`0` mesh rebuilds) |
 | `LandscapeMetricsOverlay`, `LandscapeMetrics` | Root, `Contracts` | Runtime on-screen metrics readout and snapshot struct |
 
 Detailed about internals and meshing architecture - see [ARCHITECTURE.md](ARCHITECTURE.md). Detailed about automated testing and release workflows - see [CI.md](CI.md).

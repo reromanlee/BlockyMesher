@@ -62,6 +62,7 @@ namespace reromanlee.BlockyMesher
 
         private float3 _heapFocus = new float3(float.MaxValue);
         private float _idleSinceSeconds = -1f;
+        private bool _useLocalSectionOrigin;
         private bool _isDisposed;
 
         public BuildSettings Settings;
@@ -104,6 +105,19 @@ namespace reromanlee.BlockyMesher
                 }
                 int defaultLimit = JobsUtility.JobWorkerCount + 1;
                 return MaxConcurrentBuilds > 0 ? math.min(MaxConcurrentBuilds, defaultLimit) : defaultLimit;
+            }
+        }
+
+        public void SetUseLocalSectionOrigin(bool useLocalSectionOrigin)
+        {
+            if (_useLocalSectionOrigin == useLocalSectionOrigin)
+            {
+                return;
+            }
+            _useLocalSectionOrigin = useLocalSectionOrigin;
+            foreach (SectionPresenter target in _objects.Values)
+            {
+                target.SetUseLocalSectionOrigin(useLocalSectionOrigin);
             }
         }
 
@@ -436,6 +450,7 @@ namespace reromanlee.BlockyMesher
                 sectionPosition.y,
                 _table.Blocks,
                 _table.FaceTextureLayers,
+                _table.FaceSurfaceStyles,
                 _table.LightPalette,
                 Settings,
                 colliderMode);
@@ -531,7 +546,7 @@ namespace reromanlee.BlockyMesher
             if (!_objects.TryGetValue(sectionPosition, out SectionPresenter target))
             {
                 target = _freeObjects.Count > 0 ? _freeObjects.Pop() : new SectionPresenter(_parent);
-                target.Show(sectionPosition);
+                target.Show(sectionPosition, _useLocalSectionOrigin);
                 _objects.Add(sectionPosition, target);
             }
 

@@ -4,7 +4,9 @@ using System.Text;
 using NUnit.Framework;
 using reromanlee.BlockyMesher.Common.Coordinates;
 using reromanlee.BlockyMesher.Contracts;
+using reromanlee.BlockyMesher.Generation;
 using reromanlee.BlockyMesher.Meshing;
+using reromanlee.BlockyMesher.Rendering;
 using reromanlee.BlockyMesher.Storage;
 using Unity.Mathematics;
 using UnityEngine;
@@ -384,6 +386,39 @@ namespace reromanlee.BlockyMesher.Tests
             _landscape.Clear();
             Assert.AreEqual(0, _landscape.Storage.ColumnCount);
             Assert.AreEqual(0, Sections.Count);
+        }
+
+        [Test]
+        public void StreamerSyncsGeneratorSeedToBlockSurfaceWithoutOverridingExplicitSeed()
+        {
+            TerrainGenerator generator = _blocks.Create<TerrainGenerator>();
+            generator.seed = 424242u;
+            LandscapeStreamer streamer = _gameObject.AddComponent<LandscapeStreamer>();
+            try
+            {
+                BlockSurface.Reset();
+                streamer.Generator = generator;
+                streamer.Attach();
+
+                Assert.IsFalse(BlockSurface.HasWorldSeedOverride);
+                Assert.AreEqual(424242u, BlockSurface.WorldSeed, "streamer must sync TerrainGenerator.seed as default BlockSurface seed");
+
+                BlockSurface.WorldSeed = 9999u;
+                Assert.IsTrue(BlockSurface.HasWorldSeedOverride);
+                Assert.AreEqual(9999u, BlockSurface.WorldSeed, "explicit BlockSurface.WorldSeed must take precedence over generator default");
+
+                generator.seed = 7777u;
+                streamer.Generator = generator;
+                Assert.AreEqual(9999u, BlockSurface.WorldSeed, "generator updates must not overwrite an explicit BlockSurface.WorldSeed override");
+
+                BlockSurface.ResetWorldSeed();
+                Assert.AreEqual(7777u, BlockSurface.WorldSeed, "resetting explicit override must fall back to active generator seed");
+            }
+            finally
+            {
+                streamer.Detach();
+                BlockSurface.Reset();
+            }
         }
     }
 }

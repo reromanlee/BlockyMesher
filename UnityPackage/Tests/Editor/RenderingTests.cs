@@ -618,6 +618,734 @@ namespace reromanlee.BlockyMesher.Tests
             }
         }
 
+        [Test]
+        public void TextureVariationDiversifiesGreedyFloorWithoutMipmapSeams()
+        {
+            if (!UnityObjectLifecycle.IsGraphicsDeviceAvailable)
+            {
+                Assert.Ignore("GPU pixel readback requires a graphics device.");
+            }
+
+            // Mipmapped asymmetric tile so rotation, texel shift, and mip-seam prevention are all exercised simultaneously.
+            var textures = new Texture2DArray(16, 16, 1, TextureFormat.RGBA32, true, false)
+            {
+                filterMode = FilterMode.Point,
+                wrapMode = TextureWrapMode.Repeat,
+            };
+            var tilePixels = new Color[256];
+            for (int y = 0; y < 16; y++)
+            {
+                for (int x = 0; x < 16; x++)
+                {
+                    if (x < 8 && y < 8)
+                    {
+                        tilePixels[y * 16 + x] = new Color(0.95f, 0.12f, 0.12f, 1f);
+                    }
+                    else if (x < 8 && y >= 8)
+                    {
+                        tilePixels[y * 16 + x] = new Color(0.12f, 0.92f, 0.18f, 1f);
+                    }
+                    else if (x >= 8 && y >= 8)
+                    {
+                        tilePixels[y * 16 + x] = new Color(0.14f, 0.24f, 0.95f, 1f);
+                    }
+                    else
+                    {
+                        tilePixels[y * 16 + x] = new Color(0.95f, 0.88f, 0.14f, 1f);
+                    }
+                }
+            }
+            textures.SetPixels(tilePixels, 0);
+            textures.Apply(true, false);
+
+            BlockDefinition block = ScriptableObject.CreateInstance<BlockDefinition>();
+            block.id = 1;
+            block.textures = new FaceTextureIndices(0);
+            block.renderPass = RenderPass.Opaque;
+            block.textureVariation = new BlockTextureVariation
+            {
+                topBottomMode = BlockVariationMode.RotateAndMirror,
+                sideMode = BlockVariationMode.MirrorHorizontal,
+                hasTexelOffset = true,
+                texelOffsetFaces = BlockFaceMask.All,
+                variantCount = 1,
+                variantFaces = BlockFaceMask.All,
+                brightnessJitter = 0f,
+            };
+
+            BlockRegistry registry = ScriptableObject.CreateInstance<BlockRegistry>();
+            registry.textures = textures;
+            registry.ambientOcclusion = AssetDatabase.LoadAssetAtPath<Texture2DArray>(BlockRegistry.AmbientOcclusionTexturePath);
+            registry.cracks = AssetDatabase.LoadAssetAtPath<Texture2DArray>(BlockRegistry.CrackTexturesPath);
+            registry.blocks = new[] { block };
+            registry.DirectionalShading = 0f;
+            registry.OcclusionStrength = 0f;
+            registry.IsTextureVariationEnabled = true;
+
+            var world = new GameObject("VariationFloorWorld");
+            bool previousFog = RenderSettings.fog;
+            Color previousSky = BlockLighting.SkyColor;
+            try
+            {
+                RenderSettings.fog = false;
+                BlockLighting.SkyColor = Color.white;
+                BlockSurface.Reset();
+                BlockSurface.WorldSeed = 1337u;
+
+                Landscape landscape = world.AddComponent<Landscape>();
+                landscape.Registry = registry;
+                landscape.SectionsPerColumn = 1;
+                landscape.IsSolidBelowWorld = false;
+                landscape.IsGreedyMeshingEnabled = true;
+                landscape.Fill(new BoundsInt(0, 0, 0, 16, 1, 16), 1);
+                landscape.CompleteRebuilds();
+
+                Texture2D variedA = CaptureTopRegion(new Vector3(4f, 6f, 4f), 2f, 128);
+                BlockSurface.WorldSeed = 9001u;
+                Texture2D variedB = CaptureTopRegion(new Vector3(4f, 6f, 4f), 2f, 128);
+                BlockSurface.WorldSeed = 1337u;
+                Texture2D variedARepeat = CaptureTopRegion(new Vector3(4f, 6f, 4f), 2f, 128);
+
+                registry.IsTextureVariationEnabled = false;
+                Texture2D registryOff = CaptureTopRegion(new Vector3(4f, 6f, 4f), 2f, 128);
+
+                registry.IsTextureVariationEnabled = true;
+                BlockSurface.TextureVariationOverride = false;
+                Texture2D globalOff = CaptureTopRegion(new Vector3(4f, 6f, 4f), 2f, 128);
+
+                try
+                {
+                    int distinctSignatures = CountDistinctBlockSignatures(variedA, 4, 32);
+                    Assert.GreaterOrEqual(distinctSignatures, 6, "4x4 greedy varied blocks should exhibit diverse pixel patterns");
+                    Assert.Greater(CountDifferingPixels(variedA, variedB, 0.1f), 500, "changing WorldSeed must alter variation patterns");
+                    Assert.AreEqual(0, CountDifferingPixels(variedA, variedARepeat, 0.01f), "restoring WorldSeed must reproduce exact pixels");
+                    Assert.AreEqual(1, CountDistinctBlockSignatures(registryOff, 4, 32), "disabling registry variation must restore identical tiling");
+                    Assert.AreEqual(1, CountDistinctBlockSignatures(globalOff, 4, 32), "global TextureVariationOverride=false must restore identical tiling");
+                }
+                finally
+                {
+                    Object.DestroyImmediate(variedA);
+                    Object.DestroyImmediate(variedB);
+                    Object.DestroyImmediate(variedARepeat);
+                    Object.DestroyImmediate(registryOff);
+                    Object.DestroyImmediate(globalOff);
+                }
+            }
+            finally
+            {
+                BlockSurface.Reset();
+                RenderSettings.fog = previousFog;
+                BlockLighting.SkyColor = previousSky;
+                Object.DestroyImmediate(world);
+                Object.DestroyImmediate(registry);
+                Object.DestroyImmediate(block);
+                Object.DestroyImmediate(textures);
+            }
+        }
+
+        [Test]
+        public void MirrorHorizontalSidesPreserveVerticalOrientation()
+        {
+            if (!UnityObjectLifecycle.IsGraphicsDeviceAvailable)
+            {
+                Assert.Ignore("GPU pixel readback requires a graphics device.");
+            }
+
+            var textures = new Texture2DArray(16, 16, 1, TextureFormat.RGBA32, false, false)
+            {
+                filterMode = FilterMode.Point,
+                wrapMode = TextureWrapMode.Repeat,
+            };
+            var pixels = new Color[256];
+            for (int y = 0; y < 16; y++)
+            {
+                for (int x = 0; x < 16; x++)
+                {
+                    // Top half bright green (grass overhang), bottom half brown dirt.
+                    pixels[y * 16 + x] = y >= 8 ? new Color(0.15f, 0.90f, 0.20f, 1f) : new Color(0.75f, 0.42f, 0.18f, 1f);
+                }
+            }
+            textures.SetPixels(pixels, 0);
+            textures.Apply(false, false);
+
+            BlockDefinition block = ScriptableObject.CreateInstance<BlockDefinition>();
+            block.id = 1;
+            block.textures = new FaceTextureIndices(0);
+            block.renderPass = RenderPass.Opaque;
+            block.textureVariation = new BlockTextureVariation
+            {
+                topBottomMode = BlockVariationMode.RotateAndMirror,
+                sideMode = BlockVariationMode.MirrorHorizontal,
+                hasTexelOffset = false,
+                texelOffsetFaces = BlockFaceMask.TopBottom,
+                variantCount = 1,
+                variantFaces = BlockFaceMask.All,
+            };
+
+            BlockRegistry registry = ScriptableObject.CreateInstance<BlockRegistry>();
+            registry.textures = textures;
+            registry.ambientOcclusion = AssetDatabase.LoadAssetAtPath<Texture2DArray>(BlockRegistry.AmbientOcclusionTexturePath);
+            registry.cracks = AssetDatabase.LoadAssetAtPath<Texture2DArray>(BlockRegistry.CrackTexturesPath);
+            registry.blocks = new[] { block };
+            registry.DirectionalShading = 0f;
+            registry.OcclusionStrength = 0f;
+
+            var world = new GameObject("DirectionalSideWorld");
+            bool previousFog = RenderSettings.fog;
+            Color previousSky = BlockLighting.SkyColor;
+            try
+            {
+                RenderSettings.fog = false;
+                BlockLighting.SkyColor = Color.white;
+                BlockSurface.Reset();
+                BlockSurface.WorldSeed = 42u;
+
+                Landscape landscape = world.AddComponent<Landscape>();
+                landscape.Registry = registry;
+                landscape.SectionsPerColumn = 1;
+                landscape.IsSolidBelowWorld = false;
+                landscape.IsGreedyMeshingEnabled = true;
+                landscape.Fill(new BoundsInt(2, 1, 2, 4, 1, 1), 1);
+                landscape.CompleteRebuilds();
+
+                Texture2D capture = CaptureSideRow(new Vector3(4f, 1.5f, 0f), new Vector3(4f, 1.5f, 2f), 2f, 128);
+                try
+                {
+                    for (int blockIndex = 0; blockIndex < 4; blockIndex++)
+                    {
+                        int sampleX = blockIndex * 32 + 16;
+                        Color topHalf = capture.GetPixel(sampleX, 74);
+                        Color bottomHalf = capture.GetPixel(sampleX, 54);
+                        Assert.That(topHalf.g, Is.GreaterThan(topHalf.r + 0.35f), $"block {blockIndex} top side half must stay green");
+                        Assert.That(bottomHalf.r, Is.GreaterThan(bottomHalf.g + 0.15f), $"block {blockIndex} bottom side half must stay brown");
+                    }
+                }
+                finally
+                {
+                    Object.DestroyImmediate(capture);
+                }
+            }
+            finally
+            {
+                BlockSurface.Reset();
+                RenderSettings.fog = previousFog;
+                BlockLighting.SkyColor = previousSky;
+                Object.DestroyImmediate(world);
+                Object.DestroyImmediate(registry);
+                Object.DestroyImmediate(block);
+                Object.DestroyImmediate(textures);
+            }
+        }
+
+        [Test]
+        public void MultiTileVariantSlicesRenderMultipleLayersInOneGreedyQuad()
+        {
+            if (!UnityObjectLifecycle.IsGraphicsDeviceAvailable)
+            {
+                Assert.Ignore("GPU pixel readback requires a graphics device.");
+            }
+
+            var textures = new Texture2DArray(4, 4, 4, TextureFormat.RGBA32, false, false)
+            {
+                filterMode = FilterMode.Point,
+                wrapMode = TextureWrapMode.Repeat,
+            };
+            Color[] palette = { Color.red, Color.green, Color.blue, Color.yellow };
+            for (int layer = 0; layer < 4; layer++)
+            {
+                var fill = new Color[16];
+                for (int index = 0; index < fill.Length; index++)
+                {
+                    fill[index] = palette[layer];
+                }
+                textures.SetPixels(fill, layer);
+            }
+            textures.Apply(false, false);
+
+            BlockDefinition block = ScriptableObject.CreateInstance<BlockDefinition>();
+            block.id = 1;
+            block.textures = new FaceTextureIndices(0);
+            block.renderPass = RenderPass.Opaque;
+            block.textureVariation = new BlockTextureVariation
+            {
+                topBottomMode = BlockVariationMode.None,
+                sideMode = BlockVariationMode.None,
+                hasTexelOffset = false,
+                variantCount = 4,
+                variantFaces = BlockFaceMask.Up,
+            };
+
+            BlockRegistry registry = ScriptableObject.CreateInstance<BlockRegistry>();
+            registry.textures = textures;
+            registry.ambientOcclusion = AssetDatabase.LoadAssetAtPath<Texture2DArray>(BlockRegistry.AmbientOcclusionTexturePath);
+            registry.cracks = AssetDatabase.LoadAssetAtPath<Texture2DArray>(BlockRegistry.CrackTexturesPath);
+            registry.blocks = new[] { block };
+            registry.DirectionalShading = 0f;
+            registry.OcclusionStrength = 0f;
+
+            var world = new GameObject("VariantSlicesWorld");
+            bool previousFog = RenderSettings.fog;
+            Color previousSky = BlockLighting.SkyColor;
+            try
+            {
+                RenderSettings.fog = false;
+                BlockLighting.SkyColor = Color.white;
+                BlockSurface.Reset();
+                BlockSurface.WorldSeed = 77u;
+
+                Landscape landscape = world.AddComponent<Landscape>();
+                landscape.Registry = registry;
+                landscape.SectionsPerColumn = 1;
+                landscape.IsSolidBelowWorld = false;
+                landscape.IsGreedyMeshingEnabled = true;
+                landscape.Fill(new BoundsInt(0, 0, 0, 16, 1, 16), 1);
+                landscape.CompleteRebuilds();
+
+                Texture2D capture = CaptureTopRegion(new Vector3(4f, 6f, 4f), 4f, 128);
+                try
+                {
+                    int seenMask = 0;
+                    for (int gz = 0; gz < 8; gz++)
+                    {
+                        for (int gx = 0; gx < 8; gx++)
+                        {
+                            Color sample = capture.GetPixel(gx * 16 + 8, gz * 16 + 8);
+                            if (sample.r > 0.75f && sample.g < 0.25f && sample.b < 0.25f)
+                            {
+                                seenMask |= 1;
+                            }
+                            else if (sample.g > 0.75f && sample.r < 0.25f && sample.b < 0.25f)
+                            {
+                                seenMask |= 2;
+                            }
+                            else if (sample.b > 0.75f && sample.r < 0.25f && sample.g < 0.25f)
+                            {
+                                seenMask |= 4;
+                            }
+                            else if (sample.r > 0.75f && sample.g > 0.75f && sample.b < 0.25f)
+                            {
+                                seenMask |= 8;
+                            }
+                        }
+                    }
+                    int distinctColors = ((seenMask & 1) != 0 ? 1 : 0)
+                        + ((seenMask & 2) != 0 ? 1 : 0)
+                        + ((seenMask & 4) != 0 ? 1 : 0)
+                        + ((seenMask & 8) != 0 ? 1 : 0);
+                    Assert.GreaterOrEqual(distinctColors, 3, "multi-tile variants must sample distinct slices across a single greedy quad");
+                }
+                finally
+                {
+                    Object.DestroyImmediate(capture);
+                }
+            }
+            finally
+            {
+                BlockSurface.Reset();
+                RenderSettings.fog = previousFog;
+                BlockLighting.SkyColor = previousSky;
+                Object.DestroyImmediate(world);
+                Object.DestroyImmediate(registry);
+                Object.DestroyImmediate(block);
+                Object.DestroyImmediate(textures);
+            }
+        }
+
+        [Test]
+        public void SubBiomeGradientTintVariesAcrossSpaceWithoutCrossRowBleed()
+        {
+            if (!UnityObjectLifecycle.IsGraphicsDeviceAvailable)
+            {
+                Assert.Ignore("GPU pixel readback requires a graphics device.");
+            }
+
+            var textures = new Texture2DArray(4, 4, 1, TextureFormat.RGBA32, false, false)
+            {
+                filterMode = FilterMode.Point,
+                wrapMode = TextureWrapMode.Repeat,
+            };
+            var white = new Color[16];
+            for (int index = 0; index < white.Length; index++)
+            {
+                white[index] = Color.white;
+            }
+            textures.SetPixels(white, 0);
+            textures.Apply(false, false);
+
+            var redToBlue = new Gradient();
+            redToBlue.SetKeys(
+                new[] { new GradientColorKey(new Color(1f, 0.1f, 0.1f), 0f), new GradientColorKey(new Color(0.1f, 0.1f, 1f), 1f) },
+                new[] { new GradientAlphaKey(1f, 0f), new GradientAlphaKey(1f, 1f) });
+
+            var pureGreen = new Gradient();
+            pureGreen.SetKeys(
+                new[] { new GradientColorKey(new Color(0.05f, 1f, 0.05f), 0f), new GradientColorKey(new Color(0.05f, 1f, 0.05f), 1f) },
+                new[] { new GradientAlphaKey(1f, 0f), new GradientAlphaKey(1f, 1f) });
+
+            BlockDefinition gradientBlock = ScriptableObject.CreateInstance<BlockDefinition>();
+            gradientBlock.id = 1;
+            gradientBlock.textures = new FaceTextureIndices(0);
+            gradientBlock.renderPass = RenderPass.Opaque;
+            gradientBlock.subBiomeTint = new BlockSubBiomeTint
+            {
+                isEnabled = true,
+                faces = BlockFaceMask.Up,
+                gradient = redToBlue,
+                strength = 1f,
+                scaleBlocks = 6f,
+                verticalInfluence = 0f,
+                isSnappedToBlocks = false,
+            };
+
+            BlockDefinition greenRowBlock = ScriptableObject.CreateInstance<BlockDefinition>();
+            greenRowBlock.id = 2;
+            greenRowBlock.textures = new FaceTextureIndices(0);
+            greenRowBlock.renderPass = RenderPass.Opaque;
+            greenRowBlock.subBiomeTint = new BlockSubBiomeTint
+            {
+                isEnabled = true,
+                faces = BlockFaceMask.Up,
+                gradient = pureGreen,
+                strength = 1f,
+                scaleBlocks = 8f,
+                verticalInfluence = 0f,
+                isSnappedToBlocks = false,
+            };
+
+            BlockRegistry registry = ScriptableObject.CreateInstance<BlockRegistry>();
+            registry.textures = textures;
+            registry.ambientOcclusion = AssetDatabase.LoadAssetAtPath<Texture2DArray>(BlockRegistry.AmbientOcclusionTexturePath);
+            registry.cracks = AssetDatabase.LoadAssetAtPath<Texture2DArray>(BlockRegistry.CrackTexturesPath);
+            registry.blocks = new[] { gradientBlock, greenRowBlock };
+            registry.DirectionalShading = 0f;
+            registry.OcclusionStrength = 0f;
+            registry.IsSubBiomeTintEnabled = true;
+
+            var world = new GameObject("SubBiomeTintWorld");
+            bool previousFog = RenderSettings.fog;
+            Color previousSky = BlockLighting.SkyColor;
+            try
+            {
+                RenderSettings.fog = false;
+                BlockLighting.SkyColor = Color.white;
+                BlockSurface.Reset();
+                BlockSurface.WorldSeed = 505u;
+
+                Landscape landscape = world.AddComponent<Landscape>();
+                landscape.Registry = registry;
+                landscape.SectionsPerColumn = 1;
+                landscape.IsSolidBelowWorld = false;
+                landscape.IsGreedyMeshingEnabled = true;
+                landscape.Fill(new BoundsInt(0, 0, 0, 16, 1, 16), 1);
+                landscape.CompleteRebuilds();
+
+                Texture2D tintedSeedA = CaptureTopRegion(new Vector3(8f, 10f, 8f), 8f, 128);
+                BlockSurface.WorldSeed = 808u;
+                Texture2D tintedSeedB = CaptureTopRegion(new Vector3(8f, 10f, 8f), 8f, 128);
+
+                registry.IsSubBiomeTintEnabled = false;
+                Texture2D tintDisabled = CaptureTopRegion(new Vector3(8f, 10f, 8f), 8f, 128);
+
+                registry.IsSubBiomeTintEnabled = true;
+                BlockSurface.SubBiomeTintOverride = false;
+                Texture2D tintGlobalOff = CaptureTopRegion(new Vector3(8f, 10f, 8f), 8f, 128);
+
+                BlockSurface.SubBiomeTintOverride = null;
+                landscape.SetBlock(new Vector3Int(4, 1, 4), 2);
+                landscape.CompleteRebuilds();
+                Texture2D greenRowCapture = CaptureTopFace(new Vector3(4.5f, 4f, 4.5f));
+
+                // Side face of gradientBlock (masked Up-only) must stay untinted white.
+                Texture2D untintedSide = CaptureSideRow(new Vector3(4.5f, 0.5f, -1.5f), new Vector3(4.5f, 0.5f, 0f), 0.5f, 64);
+
+                try
+                {
+                    float minRedMinusBlue = float.MaxValue;
+                    float maxRedMinusBlue = float.MinValue;
+                    Color[] pixelsA = tintedSeedA.GetPixels();
+                    for (int index = 0; index < pixelsA.Length; index++)
+                    {
+                        float diff = pixelsA[index].r - pixelsA[index].b;
+                        if (diff < minRedMinusBlue)
+                        {
+                            minRedMinusBlue = diff;
+                        }
+                        if (diff > maxRedMinusBlue)
+                        {
+                            maxRedMinusBlue = diff;
+                        }
+                    }
+                    Assert.Greater(maxRedMinusBlue - minRedMinusBlue, 0.35f, "sub-biome gradient tint must produce clear spatial color variation");
+                    Assert.Greater(CountDifferingPixels(tintedSeedA, tintedSeedB, 0.08f), 500, "changing WorldSeed must shift sub-biome tint distribution");
+
+                    Color offSample = tintDisabled.GetPixel(64, 64);
+                    Assert.That(offSample.r, Is.GreaterThan(0.95f));
+                    Assert.That(offSample.g, Is.GreaterThan(0.95f));
+                    Assert.That(offSample.b, Is.GreaterThan(0.95f));
+
+                    Color globalOffSample = tintGlobalOff.GetPixel(64, 64);
+                    Assert.That(globalOffSample.r, Is.GreaterThan(0.95f));
+                    Assert.That(globalOffSample.g, Is.GreaterThan(0.95f));
+                    Assert.That(globalOffSample.b, Is.GreaterThan(0.95f));
+
+                    Color greenSample = greenRowCapture.GetPixel(32, 32);
+                    Assert.That(greenSample.g, Is.GreaterThan(0.92f), "adjacent gradient row must stay pure green");
+                    Assert.That(greenSample.r, Is.LessThan(0.12f), "adjacent gradient row must have zero red bleed from row 1");
+                    Assert.That(greenSample.b, Is.LessThan(0.12f), "adjacent gradient row must have zero blue bleed from row 1");
+
+                    Color sideSample = untintedSide.GetPixel(32, 32);
+                    Assert.That(sideSample.r, Is.GreaterThan(0.95f), "Up-only tint mask must leave side faces untinted");
+                    Assert.That(sideSample.g, Is.GreaterThan(0.95f));
+                    Assert.That(sideSample.b, Is.GreaterThan(0.95f));
+                }
+                finally
+                {
+                    Object.DestroyImmediate(tintedSeedA);
+                    Object.DestroyImmediate(tintedSeedB);
+                    Object.DestroyImmediate(tintDisabled);
+                    Object.DestroyImmediate(tintGlobalOff);
+                    Object.DestroyImmediate(greenRowCapture);
+                    Object.DestroyImmediate(untintedSide);
+                }
+            }
+            finally
+            {
+                BlockSurface.Reset();
+                RenderSettings.fog = previousFog;
+                BlockLighting.SkyColor = previousSky;
+                Object.DestroyImmediate(world);
+                Object.DestroyImmediate(registry);
+                Object.DestroyImmediate(gradientBlock);
+                Object.DestroyImmediate(greenRowBlock);
+                Object.DestroyImmediate(textures);
+            }
+        }
+
+        [Test]
+        public void MovingNonIdentityLandscapeLocksTextureVariationAndTintToBlocks()
+        {
+            if (!UnityObjectLifecycle.IsGraphicsDeviceAvailable)
+            {
+                Assert.Ignore("GPU pixel readback requires a graphics device.");
+            }
+
+            var textures = new Texture2DArray(16, 16, 1, TextureFormat.RGBA32, false, false)
+            {
+                filterMode = FilterMode.Point,
+                wrapMode = TextureWrapMode.Repeat,
+            };
+            var tilePixels = new Color[256];
+            for (int y = 0; y < 16; y++)
+            {
+                for (int x = 0; x < 16; x++)
+                {
+                    tilePixels[y * 16 + x] = (x + y) % 5 == 0
+                        ? new Color(0.95f, 0.95f, 0.95f, 1f)
+                        : new Color(0.55f, 0.72f, 0.42f, 1f);
+                }
+            }
+            textures.SetPixels(tilePixels, 0);
+            textures.Apply(false, false);
+
+            var gradient = new Gradient();
+            gradient.SetKeys(
+                new[] { new GradientColorKey(new Color(0.75f, 1f, 0.8f), 0f), new GradientColorKey(new Color(1f, 0.85f, 0.55f), 1f) },
+                new[] { new GradientAlphaKey(1f, 0f), new GradientAlphaKey(1f, 1f) });
+
+            BlockDefinition block = ScriptableObject.CreateInstance<BlockDefinition>();
+            block.id = 1;
+            block.textures = new FaceTextureIndices(0);
+            block.renderPass = RenderPass.Opaque;
+            block.textureVariation = new BlockTextureVariation
+            {
+                topBottomMode = BlockVariationMode.RotateAndMirror,
+                sideMode = BlockVariationMode.MirrorHorizontal,
+                hasTexelOffset = true,
+                texelOffsetFaces = BlockFaceMask.All,
+                variantCount = 1,
+                variantFaces = BlockFaceMask.All,
+                brightnessJitter = 0.08f,
+            };
+            block.subBiomeTint = new BlockSubBiomeTint
+            {
+                isEnabled = true,
+                faces = BlockFaceMask.All,
+                gradient = gradient,
+                strength = 1f,
+                scaleBlocks = 6f,
+                verticalInfluence = 0f,
+                isSnappedToBlocks = false,
+            };
+
+            BlockRegistry registry = ScriptableObject.CreateInstance<BlockRegistry>();
+            registry.textures = textures;
+            registry.ambientOcclusion = AssetDatabase.LoadAssetAtPath<Texture2DArray>(BlockRegistry.AmbientOcclusionTexturePath);
+            registry.cracks = AssetDatabase.LoadAssetAtPath<Texture2DArray>(BlockRegistry.CrackTexturesPath);
+            registry.blocks = new[] { block };
+            registry.DirectionalShading = 0f;
+            registry.OcclusionStrength = 0f;
+
+            var world = new GameObject("MovingRaftWorld");
+            bool previousFog = RenderSettings.fog;
+            Color previousSky = BlockLighting.SkyColor;
+            try
+            {
+                RenderSettings.fog = false;
+                BlockLighting.SkyColor = Color.white;
+                BlockSurface.Reset();
+                BlockSurface.WorldSeed = 2026u;
+
+                var positionA = new Vector3(13.37f, 4.25f, -7.81f);
+                world.transform.position = positionA;
+                Landscape landscape = world.AddComponent<Landscape>();
+                landscape.Registry = registry;
+                landscape.SectionsPerColumn = 1;
+                landscape.IsSolidBelowWorld = false;
+                landscape.IsGreedyMeshingEnabled = true;
+                landscape.Fill(new BoundsInt(0, 0, 0, 4, 1, 4), 1);
+                landscape.CompleteRebuilds();
+
+                Texture2D captureA = CaptureTopRegion(positionA + new Vector3(2f, 5f, 2f), 2f, 128);
+
+                var positionB = new Vector3(-21.63f, 9.82f, 34.19f);
+                world.transform.position = positionB;
+                landscape.CompleteRebuilds();
+
+                Texture2D captureB = CaptureTopRegion(positionB + new Vector3(2f, 5f, 2f), 2f, 128);
+                try
+                {
+                    Assert.AreEqual(0, CountDifferingPixels(captureA, captureB, 0.02f), "moving non-identity landscape must keep variation and tint locked to blocks");
+                }
+                finally
+                {
+                    Object.DestroyImmediate(captureA);
+                    Object.DestroyImmediate(captureB);
+                }
+            }
+            finally
+            {
+                BlockSurface.Reset();
+                RenderSettings.fog = previousFog;
+                BlockLighting.SkyColor = previousSky;
+                Object.DestroyImmediate(world);
+                Object.DestroyImmediate(registry);
+                Object.DestroyImmediate(block);
+                Object.DestroyImmediate(textures);
+            }
+        }
+
+        private static int CountDistinctBlockSignatures(Texture2D texture, int gridCells, int pixelsPerCell)
+        {
+            var signatures = new System.Collections.Generic.HashSet<int>();
+            for (int cellY = 0; cellY < gridCells; cellY++)
+            {
+                for (int cellX = 0; cellX < gridCells; cellX++)
+                {
+                    int originX = cellX * pixelsPerCell;
+                    int originY = cellY * pixelsPerCell;
+                    int signature = QuantizeColor(texture.GetPixel(originX + 6, originY + 6))
+                        | (QuantizeColor(texture.GetPixel(originX + pixelsPerCell - 7, originY + 6)) << 8)
+                        | (QuantizeColor(texture.GetPixel(originX + 6, originY + pixelsPerCell - 7)) << 16)
+                        | (QuantizeColor(texture.GetPixel(originX + pixelsPerCell - 7, originY + pixelsPerCell - 7)) << 24);
+                    signatures.Add(signature);
+                }
+            }
+            return signatures.Count;
+        }
+
+        private static int QuantizeColor(Color color)
+        {
+            int r = Mathf.Clamp(Mathf.RoundToInt(color.r * 3f), 0, 3);
+            int g = Mathf.Clamp(Mathf.RoundToInt(color.g * 3f), 0, 3);
+            int b = Mathf.Clamp(Mathf.RoundToInt(color.b * 3f), 0, 3);
+            return (r << 4) | (g << 2) | b;
+        }
+
+        private static int CountDifferingPixels(Texture2D left, Texture2D right, float tolerance)
+        {
+            Color[] leftPixels = left.GetPixels();
+            Color[] rightPixels = right.GetPixels();
+            int differing = 0;
+            for (int index = 0; index < leftPixels.Length; index++)
+            {
+                if (Mathf.Abs(leftPixels[index].r - rightPixels[index].r) > tolerance
+                    || Mathf.Abs(leftPixels[index].g - rightPixels[index].g) > tolerance
+                    || Mathf.Abs(leftPixels[index].b - rightPixels[index].b) > tolerance)
+                {
+                    differing++;
+                }
+            }
+            return differing;
+        }
+
+        private static Texture2D CaptureTopRegion(Vector3 cameraPosition, float orthographicHalfSize, int resolution)
+        {
+            var cameraObject = new GameObject("TopRegionCamera");
+            var renderTexture = new RenderTexture(resolution, resolution, 24, RenderTextureFormat.ARGB32);
+            var readback = new Texture2D(resolution, resolution, TextureFormat.RGB24, false);
+            try
+            {
+                Camera camera = cameraObject.AddComponent<Camera>();
+                camera.transform.SetPositionAndRotation(cameraPosition, Quaternion.LookRotation(Vector3.down, Vector3.forward));
+                camera.orthographic = true;
+                camera.orthographicSize = orthographicHalfSize;
+                camera.aspect = 1f;
+                camera.clearFlags = CameraClearFlags.SolidColor;
+                camera.backgroundColor = Color.magenta;
+                camera.nearClipPlane = 0.1f;
+                camera.farClipPlane = 40f;
+                camera.targetTexture = renderTexture;
+                camera.Render();
+
+                RenderTexture previous = RenderTexture.active;
+                RenderTexture.active = renderTexture;
+                readback.ReadPixels(new Rect(0f, 0f, resolution, resolution), 0, 0);
+                readback.Apply(false, false);
+                RenderTexture.active = previous;
+                camera.targetTexture = null;
+                return readback;
+            }
+            finally
+            {
+                Object.DestroyImmediate(cameraObject);
+                Object.DestroyImmediate(renderTexture);
+            }
+        }
+
+        private static Texture2D CaptureSideRow(Vector3 cameraPosition, Vector3 targetPosition, float orthographicHalfSize, int resolution)
+        {
+            var cameraObject = new GameObject("SideRowCamera");
+            var renderTexture = new RenderTexture(resolution, resolution, 24, RenderTextureFormat.ARGB32);
+            var readback = new Texture2D(resolution, resolution, TextureFormat.RGB24, false);
+            try
+            {
+                Camera camera = cameraObject.AddComponent<Camera>();
+                camera.transform.SetPositionAndRotation(cameraPosition, Quaternion.LookRotation(targetPosition - cameraPosition, Vector3.up));
+                camera.orthographic = true;
+                camera.orthographicSize = orthographicHalfSize;
+                camera.aspect = 1f;
+                camera.clearFlags = CameraClearFlags.SolidColor;
+                camera.backgroundColor = Color.magenta;
+                camera.nearClipPlane = 0.1f;
+                camera.farClipPlane = 30f;
+                camera.targetTexture = renderTexture;
+                camera.Render();
+
+                RenderTexture previous = RenderTexture.active;
+                RenderTexture.active = renderTexture;
+                readback.ReadPixels(new Rect(0f, 0f, resolution, resolution), 0, 0);
+                readback.Apply(false, false);
+                RenderTexture.active = previous;
+                camera.targetTexture = null;
+                return readback;
+            }
+            finally
+            {
+                Object.DestroyImmediate(cameraObject);
+                Object.DestroyImmediate(renderTexture);
+            }
+        }
+
         private static Texture2D CapturePerspective(Vector3 cameraPosition, Vector3 targetPosition, Color background, int resolution)
         {
             var cameraObject = new GameObject("PerspectiveRegressionCamera");

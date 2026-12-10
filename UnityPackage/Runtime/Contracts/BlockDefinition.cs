@@ -36,10 +36,18 @@ namespace reromanlee.BlockyMesher.Contracts
         [Tooltip("Cull internal faces between adjacent blocks of identical ID (for example glass or water).")]
         public bool hidesSameNeighborFaces;
 
+        [Tooltip("Per-block GPU texture variation breaking visible repetition without losing greedy meshing.")]
+        public BlockTextureVariation textureVariation = BlockTextureVariation.Default;
+
+        [Tooltip("Optional seeded sub-biome color gradient tinted on matching faces with zero extra world data.")]
+        public BlockSubBiomeTint subBiomeTint = BlockSubBiomeTint.CreateDefault();
+
         protected virtual void OnValidate()
         {
             id = Mathf.Clamp(id, 1, MaxId);
             emissionLevel = Mathf.Clamp(emissionLevel, 0, MaxEmissionLevel);
+            textureVariation.Clamp();
+            subBiomeTint.Clamp();
         }
     }
 }

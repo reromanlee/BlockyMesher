@@ -377,6 +377,41 @@ namespace reromanlee.BlockyMesher.Tests
             Assert.AreEqual(0, tJunctionCount, "stitched greedy mesh must contain zero T-junctions within or across sections");
         }
 
+        [Test]
+        public void GreedyMeshingPreservesSingleQuadForVariedAndTintedFloor()
+        {
+            using (var styledWorld = new BuildHarness(4, registry =>
+            {
+                BlockDefinition stone = registry.blocks[0];
+                stone.textureVariation = new BlockTextureVariation
+                {
+                    topBottomMode = BlockVariationMode.RotateAndMirror,
+                    sideMode = BlockVariationMode.MirrorHorizontal,
+                    hasTexelOffset = true,
+                    texelOffsetFaces = BlockFaceMask.All,
+                    variantCount = 4,
+                    variantFaces = BlockFaceMask.All,
+                    brightnessJitter = 0.05f,
+                };
+                stone.subBiomeTint = BlockSubBiomeTint.CreateDefault();
+                stone.subBiomeTint.isEnabled = true;
+                stone.subBiomeTint.faces = BlockFaceMask.Up;
+                stone.subBiomeTint.strength = 0.9f;
+                stone.subBiomeTint.scaleBlocks = 20f;
+            }))
+            {
+                styledWorld.Fill(new int3(0, 0, 0), new int3(16, 1, 16), Stone);
+                styledWorld.Settings.IsGreedyMeshingEnabled = true;
+                styledWorld.Run();
+
+                Assert.AreEqual(12, SectionVertex.Size);
+                var greedyTopFaces = styledWorld.FacesAt(vertex => vertex.Y == 1);
+                Assert.AreEqual(1, greedyTopFaces.Count, "varied and tinted uniform floor must still merge into 1 greedy quad");
+                Assert.IsTrue(greedyTopFaces[0][0].IsGreedy);
+                Assert.Greater(greedyTopFaces[0][0].StyleIndex, 0, "greedy quad vertices must carry the baked surface style index");
+            }
+        }
+
         private static int3 IntCross(int3 left, int3 right)
         {
             return new int3(

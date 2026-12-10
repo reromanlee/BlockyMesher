@@ -8,19 +8,20 @@ Data-oriented voxel engine for Unity 2022.3 LTS through Unity 6+, built on Jobs 
 
 Attach `Landscape` to any `GameObject` for moving block structures such as rafts and vehicles, add `LandscapeStreamer` for endless procedural terrain, drop `BlockyItem` onto objects for greedy-extruded 3D pixel items, and add `CloudLayer` for infinite cell-snapped volumetric sky clouds. Generation, lighting, meshing, colliders, items, and clouds execute in Burst jobs on worker threads or inside a main-thread frame budget on single-threaded WebGL.
 
-Version `3.1.0` adds configurable `Landscape.LightLevels` (`1..15`, default `7`) with `0` extra GPU vertex bytes, custom cave darkness (`BlockRegistry.DarkestLightColor` and global `BlockLighting.DarkestLightColor`), and smooth `BlockRegistry.LightFalloff` (`0..1`), building on `3.0.0`'s Burst greedy 3D items, animated volumetric sky clouds, gameplay events, immediate VRAM release, auto-compacting storage, and verified WebGL2 and Android `ARM64` support.
+Version `3.2.0` adds GPU per-block texture variation (orientation symmetry, texel-snapped UV offset, multi-tile variant slices, and brightness jitter), seeded sub-biome `Gradient` tinting via baked LUTs, zero-cost WebGL/Android quality toggles (`BlockSurface` and `BlockRegistry`), and seamless dual-scale `Raft` ocean ripples with `0` extra GPU vertex bytes, `0 B` world storage growth, and `100%` greedy meshing preserved.
 
 ### Features
 
 1. Standalone block structures and endless streaming terrain with public world events.
 2. Watertight hybrid greedy meshing inside `12`-byte vertices with zero T-junction pinholes and compact neighborhood copy.
-3. Burst greedy-merged 3D extruded item meshes (`16x16`, `32x32`, `64x64`, sprites) and Editor baker.
-4. Animated infinite volumetric and flat sky clouds with two-pass depth prepass and radial horizon fade.
-5. Configurable `1..15` light levels, `16`-color block light, custom darkest cave color, smooth falloff, and `256`-tile mip-`0` AO.
-6. Dual URP and Built-in RP shaders (`#pragma target 3.5`) synced via global `_BlockySkyColor` and `_BlockyDarkestLightColor`.
-7. Budgeted WebGL2 and Android `ARM64` execution with `0 B` steady-state managed allocations.
-8. CRC-32 framed binary edit persistence, auto-compacting storage, and immediate VRAM release.
-9. Merged mesh and box colliders with collidable-only raycast filtering.
+3. GPU per-block texture variation (rotation, mirror, texel shift, multi-tile variants) and seeded sub-biome `Gradient` tinting with `0 B` world data and zero-cost quality toggles.
+4. Burst greedy-merged 3D extruded item meshes (`16x16`, `32x32`, `64x64`, sprites) and Editor baker.
+5. Animated infinite volumetric and flat sky clouds with two-pass depth prepass and radial horizon fade.
+6. Configurable `1..15` light levels, `16`-color block light, custom darkest cave color, smooth falloff, and `256`-tile mip-`0` AO.
+7. Dual URP and Built-in RP shaders (`#pragma target 3.5`) synced via global `_BlockySkyColor`, `_BlockyDarkestLightColor`, and `_BlockyWorldSeed`.
+8. Budgeted WebGL2 and Android `ARM64` execution with `0 B` steady-state managed allocations.
+9. CRC-32 framed binary edit persistence, auto-compacting storage, and immediate VRAM release.
+10. Merged mesh and box colliders with collidable-only raycast filtering.
 
 ![BlockyMesher overview](Documentation/Assets/blockymesher-overview.svg)
 
@@ -72,6 +73,8 @@ if (landscape.Raycast(ray, 8f, out BlockHit hit, includeNonCollidable: false))
 
 BlockLighting.SkyColor = new Color(0.14f, 0.16f, 0.30f);
 BlockLighting.DarkestLightColor = new Color(0.04f, 0.05f, 0.07f, 1f);
+BlockSurface.WorldSeed = 12345u;
+BlockSurface.TextureVariationOverride = true;
 ```
 
 Extrude 2D pixel art into `1 x 1 x (1 / max(W, H))` opaque 3D items via `BlockyItem` or `ItemMeshBuilder`, and add `CloudLayer` for infinite animated volumetric sky clouds:
