@@ -292,7 +292,7 @@ namespace reromanlee.BlockyMesher.Tests
                         reromanlee.BlockyMesher.Common.Coordinates.NeighborhoodLayout.ForLightLevels(15);
                     build.EnsureLayout(layout);
                     storage.CopyNeighborhood(int2.zero, 0, false, layout, build.NeighborhoodBlocks, build.NeighborhoodBoxSkyStart);
-                    build.Schedule(int2.zero, 0, table.Blocks, table.FaceTextureLayers, table.LightPalette, settings).Complete();
+                    build.Schedule(int2.zero, 0, table.Blocks, table.FaceTextureLayers, table.FaceSurfaceStyles, table.LightPalette, settings).Complete();
 
                     // Distance from x = -10 to x = 0 is 10 blocks -> level 5; x = 4 is 14 blocks -> level 1; x = 5 -> level 0.
                     int idxAt0 = layout.Index(0 + layout.BorderBlocks, 5 + layout.BorderBlocks, 5 + layout.BorderBlocks);

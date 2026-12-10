@@ -71,6 +71,55 @@ namespace reromanlee.BlockyMesher.Tests
         }
 
         [Test]
+        public void SurfaceStyleMeshingOverhead()
+        {
+            var report = new StringBuilder("Surface variation and sub-biome tint meshing overhead on Hills surface (12 B SectionVertex)\n");
+            report.AppendLine("| Mode | Greedy vertices | Burst 1-thread (ms) | Burst all workers (ms) |");
+            report.AppendLine("| --- | --- | --- | --- |");
+
+            using (var unstyled = new BuildHarness(4))
+            using (var styled = new BuildHarness(4, registry =>
+            {
+                BlockDefinition stone = registry.blocks[0];
+                stone.textureVariation = new BlockTextureVariation
+                {
+                    topBottomMode = BlockVariationMode.RotateAndMirror,
+                    sideMode = BlockVariationMode.MirrorHorizontal,
+                    hasTexelOffset = true,
+                    texelOffsetFaces = BlockFaceMask.All,
+                    variantCount = 4,
+                    variantFaces = BlockFaceMask.All,
+                    brightnessJitter = 0.04f,
+                };
+                stone.subBiomeTint = BlockSubBiomeTint.CreateDefault();
+                stone.subBiomeTint.isEnabled = true;
+                stone.subBiomeTint.faces = BlockFaceMask.All;
+                stone.subBiomeTint.strength = 0.8f;
+            }))
+            {
+                int sectionY = PopulateScenario(unstyled, "Hills surface");
+                PopulateScenario(styled, "Hills surface");
+
+                unstyled.Settings.IsGreedyMeshingEnabled = true;
+                unstyled.Run(int2.zero, sectionY);
+                int unstyledVerts = unstyled.VertexCount;
+                double unstyledSingle = Measure(unstyled, sectionY, parallel: false);
+                double unstyledParallel = Measure(unstyled, sectionY, parallel: true);
+
+                styled.Settings.IsGreedyMeshingEnabled = true;
+                styled.Run(int2.zero, sectionY);
+                int styledVerts = styled.VertexCount;
+                double styledSingle = Measure(styled, sectionY, parallel: false);
+                double styledParallel = Measure(styled, sectionY, parallel: true);
+
+                Assert.AreEqual(unstyledVerts, styledVerts, "surface variation and tint must preserve identical greedy vertex counts");
+                report.AppendLine($"| Unstyled baseline | {unstyledVerts} | {unstyledSingle:0.000} | {unstyledParallel:0.000} |");
+                report.AppendLine($"| Varied + tinted | {styledVerts} | {styledSingle:0.000} | {styledParallel:0.000} |");
+            }
+            Debug.Log(report.ToString());
+        }
+
+        [Test]
         public void LightLevelScaling()
         {
             var report = new StringBuilder("Configurable light levels scaling on Caves section (CopyNeighborhood + LightJob + MeshJob + GPU upload)\n");
@@ -393,6 +442,7 @@ namespace reromanlee.BlockyMesher.Tests
                             sectionY,
                             world.Blocks.Table.Blocks,
                             world.Blocks.Table.FaceTextureLayers,
+                            world.Blocks.Table.FaceSurfaceStyles,
                             world.Blocks.Table.LightPalette,
                             world.Settings);
                     }

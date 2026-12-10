@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using reromanlee.BlockyMesher.Blocks;
 using reromanlee.BlockyMesher.Common.Coordinates;
 using reromanlee.BlockyMesher.Contracts;
 using reromanlee.BlockyMesher.Meshing;
@@ -26,8 +27,14 @@ namespace reromanlee.BlockyMesher.Tests
         private int2 _builtColumn;
         private int _builtSectionY;
 
-        public BuildHarness(int sectionsPerColumn = 4)
+        public BuildHarness(int sectionsPerColumn = 4, Action<BlockRegistry> configureRegistry = null)
         {
+            if (configureRegistry != null)
+            {
+                configureRegistry(Blocks.Registry);
+                Blocks.Table.Dispose();
+                Blocks.Table = Blocks.Registry.Bake(Unity.Collections.Allocator.Persistent);
+            }
             Storage = new BlockStorage(sectionsPerColumn, Blocks.Table.Blocks);
         }
 
@@ -60,6 +67,7 @@ namespace reromanlee.BlockyMesher.Tests
                 sectionY,
                 Blocks.Table.Blocks,
                 Blocks.Table.FaceTextureLayers,
+                Blocks.Table.FaceSurfaceStyles,
                 Blocks.Table.LightPalette,
                 Settings,
                 colliderMode).Complete();

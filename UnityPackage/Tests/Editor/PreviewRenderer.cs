@@ -299,19 +299,29 @@ namespace reromanlee.BlockyMesher.Tests
             }
 
             Texture2D rawWaterTexture = LoadSampleTexture(waterTexturePath);
+            var grayscaleWaterTexture = new Texture2D(rawWaterTexture.width, rawWaterTexture.height, TextureFormat.RGBA32, true)
+            {
+                filterMode = FilterMode.Point,
+                wrapMode = TextureWrapMode.Repeat,
+                anisoLevel = 8,
+            };
+            Color[] rawPixels = rawWaterTexture.GetPixels();
+            grayscaleWaterTexture.SetPixels(rawPixels);
+            grayscaleWaterTexture.Apply(true, false);
+            _created.Add(grayscaleWaterTexture);
+
             var waterTexture = new Texture2D(rawWaterTexture.width, rawWaterTexture.height, TextureFormat.RGBA32, true)
             {
                 filterMode = FilterMode.Point,
                 wrapMode = TextureWrapMode.Repeat,
                 anisoLevel = 8,
             };
-            Color[] waterPixels = rawWaterTexture.GetPixels();
             var oceanTint = new Color(0.21f, 0.50f, 0.74f, 1f);
-            for (int index = 0; index < waterPixels.Length; index++)
+            for (int index = 0; index < rawPixels.Length; index++)
             {
-                waterPixels[index] *= oceanTint;
+                rawPixels[index] *= oceanTint;
             }
-            waterTexture.SetPixels(waterPixels);
+            waterTexture.SetPixels(rawPixels);
             waterTexture.Apply(true, false);
             _created.Add(waterTexture);
 
@@ -320,19 +330,36 @@ namespace reromanlee.BlockyMesher.Tests
             waterPlane.name = "Preview Water";
             waterPlane.transform.position = Vector3.zero;
             waterPlane.transform.localScale = new Vector3(40f, 1f, 40f);
-            Shader waterShader = Shader.Find("Unlit/Texture");
+            Shader waterShader = Shader.Find("reromanlee/BlockyMesher/Samples/Water");
+            bool usesSampleWaterShader = waterShader != null;
+            if (waterShader == null)
+            {
+                waterShader = Shader.Find("Unlit/Texture");
+            }
             if (waterShader == null)
             {
                 waterShader = Shader.Find("Universal Render Pipeline/Unlit");
             }
             var waterMaterial = new Material(waterShader);
             _created.Add(waterMaterial);
-            waterMaterial.SetTexture("_MainTex", waterTexture);
-            waterMaterial.SetTextureScale("_MainTex", new Vector2(400f, 400f));
-            if (waterMaterial.HasProperty("_BaseMap"))
+            if (usesSampleWaterShader)
             {
-                waterMaterial.SetTexture("_BaseMap", waterTexture);
+                waterMaterial.SetTexture("_BaseMap", grayscaleWaterTexture);
                 waterMaterial.SetTextureScale("_BaseMap", new Vector2(400f, 400f));
+                waterMaterial.SetColor("_BaseColor", oceanTint);
+                waterMaterial.SetFloat("_DetailScale", 0.618f);
+                waterMaterial.SetFloat("_DetailBlend", 0.5f);
+                waterMaterial.SetFloat("_SubBiomeTint", 0.12f);
+            }
+            else
+            {
+                waterMaterial.SetTexture("_MainTex", waterTexture);
+                waterMaterial.SetTextureScale("_MainTex", new Vector2(400f, 400f));
+                if (waterMaterial.HasProperty("_BaseMap"))
+                {
+                    waterMaterial.SetTexture("_BaseMap", waterTexture);
+                    waterMaterial.SetTextureScale("_BaseMap", new Vector2(400f, 400f));
+                }
             }
             waterPlane.GetComponent<MeshRenderer>().sharedMaterial = waterMaterial;
 
@@ -530,14 +557,96 @@ namespace reromanlee.BlockyMesher.Tests
             registry.textures = CreateTextures();
             registry.ambientOcclusion = AssetDatabase.LoadAssetAtPath<Texture2DArray>(BlockRegistry.AmbientOcclusionTexturePath);
             registry.cracks = AssetDatabase.LoadAssetAtPath<Texture2DArray>(BlockRegistry.CrackTexturesPath);
+            BlockDefinition stone = Block("Stone", Stone, new FaceTextureIndices(0));
+            stone.textureVariation = new BlockTextureVariation
+            {
+                topBottomMode = BlockVariationMode.RotateAndMirror,
+                sideMode = BlockVariationMode.RotateAndMirror,
+                hasTexelOffset = true,
+                texelOffsetFaces = BlockFaceMask.All,
+                variantCount = 1,
+                variantFaces = BlockFaceMask.All,
+                brightnessJitter = 0.04f,
+            };
+            stone.subBiomeTint = CreateTint(
+                BlockFaceMask.All,
+                new Color(0.88f, 0.92f, 0.98f),
+                new Color(0.98f, 0.98f, 0.98f),
+                new Color(1f, 0.95f, 0.88f),
+                0.5f,
+                30f,
+                0.35f);
+
+            BlockDefinition grass = Block("Grass", Grass, new FaceTextureIndices(2, 1, 3));
+            grass.textureVariation = new BlockTextureVariation
+            {
+                topBottomMode = BlockVariationMode.RotateAndMirror,
+                sideMode = BlockVariationMode.MirrorHorizontal,
+                hasTexelOffset = true,
+                texelOffsetFaces = BlockFaceMask.TopBottom,
+                variantCount = 1,
+                variantFaces = BlockFaceMask.All,
+                brightnessJitter = 0.03f,
+            };
+            grass.subBiomeTint = CreateTint(
+                BlockFaceMask.Up,
+                new Color(0.82f, 1f, 0.84f),
+                new Color(0.96f, 1f, 0.90f),
+                new Color(1f, 0.92f, 0.64f),
+                0.85f,
+                28f,
+                0f);
+
+            BlockDefinition dirt = Block("Dirt", Dirt, new FaceTextureIndices(3));
+            dirt.textureVariation = new BlockTextureVariation
+            {
+                topBottomMode = BlockVariationMode.RotateAndMirror,
+                sideMode = BlockVariationMode.RotateAndMirror,
+                hasTexelOffset = true,
+                texelOffsetFaces = BlockFaceMask.All,
+                variantCount = 1,
+                variantFaces = BlockFaceMask.All,
+                brightnessJitter = 0.035f,
+            };
+            dirt.subBiomeTint = CreateTint(
+                BlockFaceMask.All,
+                new Color(0.90f, 0.88f, 0.86f),
+                new Color(1f, 0.98f, 0.95f),
+                new Color(1f, 0.93f, 0.85f),
+                0.55f,
+                22f,
+                0.25f);
+
+            BlockDefinition leaves = Block("Leaves", Leaves, new FaceTextureIndices(6), RenderPass.Cutout);
+            leaves.textureVariation = new BlockTextureVariation
+            {
+                topBottomMode = BlockVariationMode.RotateAndMirror,
+                sideMode = BlockVariationMode.RotateAndMirror,
+                hasTexelOffset = false,
+                texelOffsetFaces = BlockFaceMask.All,
+                variantCount = 1,
+                variantFaces = BlockFaceMask.All,
+                brightnessJitter = 0.05f,
+            };
+            leaves.subBiomeTint = CreateTint(
+                BlockFaceMask.All,
+                new Color(0.78f, 0.98f, 0.82f),
+                new Color(0.95f, 1f, 0.88f),
+                new Color(1f, 0.94f, 0.68f),
+                0.8f,
+                24f,
+                0.2f);
+
+            registry.isTextureVariationEnabled = true;
+            registry.isSubBiomeTintEnabled = true;
             registry.blocks = new[]
             {
-                Block("Stone", Stone, new FaceTextureIndices(0)),
-                Block("Grass", Grass, new FaceTextureIndices(2, 1, 3)),
-                Block("Dirt", Dirt, new FaceTextureIndices(3)),
+                stone,
+                grass,
+                dirt,
                 Block("Planks", Planks, new FaceTextureIndices(4)),
                 Block("Glass", Glass, new FaceTextureIndices(5), RenderPass.Cutout, allowsLight: true, hidesSame: true),
-                Block("Leaves", Leaves, new FaceTextureIndices(6), RenderPass.Cutout),
+                leaves,
                 Block("Red Lamp", RedLamp, new FaceTextureIndices(7), emissionLevel: 7, lightColor: new Color(1f, 0.25f, 0.2f)),
                 Block("Blue Lamp", BlueLamp, new FaceTextureIndices(8), emissionLevel: 7, lightColor: new Color(0.25f, 0.45f, 1f)),
                 Block("Warm Lamp", WarmLamp, new FaceTextureIndices(9), emissionLevel: 7, lightColor: new Color(1f, 0.7f, 0.35f)),
@@ -545,6 +654,40 @@ namespace reromanlee.BlockyMesher.Tests
                 Block("Chalk", Chalk, new FaceTextureIndices(12)),
             };
             return registry;
+        }
+
+        private static BlockSubBiomeTint CreateTint(
+            BlockFaceMask faces,
+            Color lowColor,
+            Color midColor,
+            Color highColor,
+            float strength,
+            float scaleBlocks,
+            float verticalInfluence)
+        {
+            var gradient = new Gradient();
+            gradient.SetKeys(
+                new[]
+                {
+                    new GradientColorKey(lowColor, 0f),
+                    new GradientColorKey(midColor, 0.5f),
+                    new GradientColorKey(highColor, 1f),
+                },
+                new[]
+                {
+                    new GradientAlphaKey(1f, 0f),
+                    new GradientAlphaKey(1f, 1f),
+                });
+            return new BlockSubBiomeTint
+            {
+                isEnabled = true,
+                faces = faces,
+                gradient = gradient,
+                strength = strength,
+                scaleBlocks = scaleBlocks,
+                verticalInfluence = verticalInfluence,
+                isSnappedToBlocks = false,
+            };
         }
 
         private BlockDefinition Block(
