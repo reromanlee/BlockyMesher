@@ -8,7 +8,7 @@ Shader "reromanlee/BlockyMesher/Blocks"
         _DirectionalShading ("Directional Face Shading", Range(0, 1)) = 0
         _MinimumLight ("Minimum Light", Range(0, 1)) = 0
         _DarkestLightColor ("Darkest Light Color", Color) = (0, 0, 0, 1)
-        _LightFalloff ("Light Falloff Curve", Range(0, 1)) = 0
+        _LightFalloff ("Light Falloff Curve", Range(0, 1)) = 0.5
         _Cutoff ("Alpha Cutoff", Range(0, 1)) = 0.5
 
         // Surface variation, tint LUTs, and render states configured by BlockRegistry and SectionPresenter.
@@ -62,10 +62,33 @@ Shader "reromanlee/BlockyMesher/Blocks"
         half4 _BlockyDarkestLightColor;
         float4 _BlockyWorldSeed;
 
+        half PerceptualToActiveSpace(half value)
+        {
+            #if defined(UNITY_COLORSPACE_GAMMA)
+                return value;
+            #else
+                return value * (value * (value * 0.305306011h + 0.682171111h) + 0.012522878h);
+            #endif
+        }
+
+        half3 PerceptualToActiveSpaceColor(half3 color)
+        {
+            #if defined(UNITY_COLORSPACE_GAMMA)
+                return color;
+            #else
+                return color * (color * (color * 0.305306011h + 0.682171111h) + 0.012522878h);
+            #endif
+        }
+
         half ApplyFalloffScalar(half level)
         {
-            half clamped = saturate(level);
-            return lerp(clamped, clamped * (2.0h - clamped), _LightFalloff);
+            float clamped = saturate((float)level);
+            if (clamped <= 0.0001)
+            {
+                return 0.0h;
+            }
+            float exponent = 1.0 + 2.0 * saturate((float)_LightFalloff);
+            return PerceptualToActiveSpace((half)pow(clamped, exponent));
         }
 
         half3 ApplyFalloffColor(half3 color)
@@ -75,15 +98,15 @@ Shader "reromanlee/BlockyMesher/Blocks"
             {
                 return (half3)0.0h;
             }
-            half curvedPeak = ApplyFalloffScalar(peak);
-            return color * (curvedPeak / peak);
+            half3 hue = PerceptualToActiveSpaceColor(saturate(color / peak));
+            return hue * ApplyFalloffScalar(peak);
         }
 
         half3 ResolveDarkestLight()
         {
             return _BlockyDarkestLightColor.a > 0.001h
                 ? _BlockyDarkestLightColor.rgb
-                : max(_DarkestLightColor.rgb, (half3)_MinimumLight);
+                : max(_DarkestLightColor.rgb, (half3)PerceptualToActiveSpace(saturate(_MinimumLight)));
         }
 
         float4 ResolveWorldSeed()
@@ -374,11 +397,12 @@ Shader "reromanlee/BlockyMesher/Blocks"
                 output.uv = uv;
                 output.layersAndFace = float3(round(input.face.xy * 255.0), (float)faceIndex);
 
-                // Normalized UNorm8 sky level (0..1 across any Landscape.LightLevels) and hue-preserving falloff curve.
+                // Normalized UNorm8 sky level (0..1 across any Landscape.LightLevels) with convex darkness falloff and smooth ambient floor blend.
                 half skyLevel = ApplyFalloffScalar((half)input.face.z);
                 half3 blockLight = ApplyFalloffColor(input.blockLight.rgb);
                 half3 light = max(_BlockySkyColor.rgb * skyLevel, blockLight);
-                output.light = max(light, ResolveDarkestLight()) * FaceShade(faceIndex);
+                half3 darkest = ResolveDarkestLight();
+                output.light = (darkest + saturate(1.0h - darkest) * light) * FaceShade(faceIndex);
                 output.fogFactor = ComputeFogFactor(output.positionCS.z);
 
                 #if defined(_BLOCK_VARIATION_ON) || defined(_BLOCK_TINT_ON)
@@ -592,10 +616,33 @@ Shader "reromanlee/BlockyMesher/Blocks"
             half4 _BlockyDarkestLightColor;
             float4 _BlockyWorldSeed;
 
+            half PerceptualToActiveSpace(half value)
+            {
+                #if defined(UNITY_COLORSPACE_GAMMA)
+                    return value;
+                #else
+                    return value * (value * (value * 0.305306011h + 0.682171111h) + 0.012522878h);
+                #endif
+            }
+
+            half3 PerceptualToActiveSpaceColor(half3 color)
+            {
+                #if defined(UNITY_COLORSPACE_GAMMA)
+                    return color;
+                #else
+                    return color * (color * (color * 0.305306011h + 0.682171111h) + 0.012522878h);
+                #endif
+            }
+
             half ApplyFalloffScalar(half level)
             {
-                half clamped = saturate(level);
-                return lerp(clamped, clamped * (2.0h - clamped), _LightFalloff);
+                float clamped = saturate((float)level);
+                if (clamped <= 0.0001)
+                {
+                    return 0.0h;
+                }
+                float exponent = 1.0 + 2.0 * saturate((float)_LightFalloff);
+                return PerceptualToActiveSpace((half)pow(clamped, exponent));
             }
 
             half3 ApplyFalloffColor(half3 color)
@@ -605,15 +652,15 @@ Shader "reromanlee/BlockyMesher/Blocks"
                 {
                     return (half3)0.0h;
                 }
-                half curvedPeak = ApplyFalloffScalar(peak);
-                return color * (curvedPeak / peak);
+                half3 hue = PerceptualToActiveSpaceColor(saturate(color / peak));
+                return hue * ApplyFalloffScalar(peak);
             }
 
             half3 ResolveDarkestLight()
             {
                 return _BlockyDarkestLightColor.a > 0.001h
                     ? _BlockyDarkestLightColor.rgb
-                    : max(_DarkestLightColor.rgb, (half3)_MinimumLight);
+                    : max(_DarkestLightColor.rgb, (half3)PerceptualToActiveSpace(saturate(_MinimumLight)));
             }
 
             float4 ResolveWorldSeed()
@@ -870,11 +917,12 @@ Shader "reromanlee/BlockyMesher/Blocks"
                 output.uv = UnpackUV(positionOS, corner, faceIndex, isGreedy);
                 output.layersAndFace = float3(round(input.face.xy * 255.0), (float)faceIndex);
 
-                // Normalized UNorm8 sky level (0..1 across any Landscape.LightLevels) and hue-preserving falloff curve.
+                // Normalized UNorm8 sky level (0..1 across any Landscape.LightLevels) with convex darkness falloff and smooth ambient floor blend.
                 half skyLevel = ApplyFalloffScalar((half)input.face.z);
                 half3 blockLight = ApplyFalloffColor(input.blockLight.rgb);
                 half3 light = max(_BlockySkyColor.rgb * skyLevel, blockLight);
-                output.light = max(light, ResolveDarkestLight()) * FaceShade(faceIndex);
+                half3 darkest = ResolveDarkestLight();
+                output.light = (darkest + saturate(1.0h - darkest) * light) * FaceShade(faceIndex);
                 UNITY_TRANSFER_FOG(output, output.positionCS);
 
                 #if defined(_BLOCK_VARIATION_ON) || defined(_BLOCK_TINT_ON)

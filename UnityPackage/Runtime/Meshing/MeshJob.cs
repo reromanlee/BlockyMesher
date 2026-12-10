@@ -46,7 +46,6 @@ namespace reromanlee.BlockyMesher.Meshing
         [ReadOnly] public NativeArray<byte> FaceTextureLayers;
         [ReadOnly] public NativeArray<byte> FaceSurfaceStyles;
         [ReadOnly] public NativeArray<Color32> LightPalette;
-        public LightConnectionTable ConnectionTable;
         public bool HasSmoothLighting;
         public bool IsGreedyMeshingEnabled;
 
@@ -273,12 +272,27 @@ namespace reromanlee.BlockyMesher.Meshing
                         int faceLookupIndex = blockId * FaceDirections.Count + faceIndex;
                         byte layer = FaceTextureLayers[faceLookupIndex];
                         byte styleIndex = FaceSurfaceStyles[faceLookupIndex];
-                        int pass = (int)(blockId < descriptorCount ? BlockDescriptors[blockId].Pass : RenderPass.Opaque);
+                        BlockDescriptor descriptor = blockId < descriptorCount ? BlockDescriptors[blockId] : BlockDescriptors[0];
+                        int pass = (int)descriptor.Pass;
 
-                        ComputeCornerLight(cell, frontCell, -stepU, -stepV, out int sky0, out int level0, out Color32 light0);
-                        ComputeCornerLight(cell, frontCell, -stepU, stepV, out int sky1, out int level1, out Color32 light1);
-                        ComputeCornerLight(cell, frontCell, stepU, stepV, out int sky2, out int level2, out Color32 light2);
-                        ComputeCornerLight(cell, frontCell, stepU, -stepV, out int sky3, out int level3, out Color32 light3);
+                        ComputeCornerLight(frontCell, -stepU, -stepV, out byte sky0, out int brightness0, out Color32 light0);
+                        ComputeCornerLight(frontCell, -stepU, stepV, out byte sky1, out int brightness1, out Color32 light1);
+                        ComputeCornerLight(frontCell, stepU, stepV, out byte sky2, out int brightness2, out Color32 light2);
+                        ComputeCornerLight(frontCell, stepU, -stepV, out byte sky3, out int brightness3, out Color32 light3);
+
+                        if (descriptor.EmissionLevel > 0)
+                        {
+                            Color32 selfLight = ComputeSelfEmission(descriptor);
+                            light0 = MaxColor(light0, selfLight);
+                            light1 = MaxColor(light1, selfLight);
+                            light2 = MaxColor(light2, selfLight);
+                            light3 = MaxColor(light3, selfLight);
+                            int selfPeak = math.max((int)selfLight.r, math.max((int)selfLight.g, (int)selfLight.b));
+                            brightness0 = math.max(brightness0, selfPeak);
+                            brightness1 = math.max(brightness1, selfPeak);
+                            brightness2 = math.max(brightness2, selfPeak);
+                            brightness3 = math.max(brightness3, selfPeak);
+                        }
 
                         bool canMerge = IsGreedyMeshingEnabled
                             && occlusion == 0
@@ -292,12 +306,11 @@ namespace reromanlee.BlockyMesher.Meshing
                             ulong key = 1UL
                                 | ((ulong)(uint)pass << 1)
                                 | ((ulong)layer << 3)
-                                | ((ulong)(uint)sky0 << 11)
-                                | ((ulong)light0.r << 16)
-                                | ((ulong)light0.g << 24)
-                                | ((ulong)light0.b << 32)
-                                | ((ulong)light0.a << 40)
-                                | ((ulong)styleIndex << 48);
+                                | ((ulong)sky0 << 11)
+                                | ((ulong)light0.r << 19)
+                                | ((ulong)light0.g << 27)
+                                | ((ulong)light0.b << 35)
+                                | ((ulong)styleIndex << 43);
                             mergeKeys[rowOffset + u] = key;
                             greedyCount++;
                             continue;
@@ -315,16 +328,12 @@ namespace reromanlee.BlockyMesher.Meshing
                             MarkQuadCorners(vertexMask, corner0, corner1, corner2, corner3);
                         }
 
-                        int brightness0 = sky0 + level0;
-                        int brightness1 = sky1 + level1;
-                        int brightness2 = sky2 + level2;
-                        int brightness3 = sky3 + level3;
                         byte split = (byte)(math.abs(brightness0 - brightness2) > math.abs(brightness1 - brightness3) ? 1 : 0);
 
-                        SectionVertex v0 = MakeVertex(corner0, 0, faceIndex, false, light0, layer, occlusion, NormalizeSky(sky0), styleIndex);
-                        SectionVertex v1 = MakeVertex(corner1, 1, faceIndex, false, light1, layer, occlusion, NormalizeSky(sky1), styleIndex);
-                        SectionVertex v2 = MakeVertex(corner2, 2, faceIndex, false, light2, layer, occlusion, NormalizeSky(sky2), styleIndex);
-                        SectionVertex v3 = MakeVertex(corner3, 3, faceIndex, false, light3, layer, occlusion, NormalizeSky(sky3), styleIndex);
+                        SectionVertex v0 = MakeVertex(corner0, 0, faceIndex, false, light0, layer, occlusion, sky0, styleIndex);
+                        SectionVertex v1 = MakeVertex(corner1, 1, faceIndex, false, light1, layer, occlusion, sky1, styleIndex);
+                        SectionVertex v2 = MakeVertex(corner2, 2, faceIndex, false, light2, layer, occlusion, sky2, styleIndex);
+                        SectionVertex v3 = MakeVertex(corner3, 3, faceIndex, false, light3, layer, occlusion, sky3, styleIndex);
 
                         AppendQuad(
                             pass,
@@ -381,14 +390,13 @@ namespace reromanlee.BlockyMesher.Meshing
 
                         int pass = (int)((key >> 1) & 3UL);
                         byte layer = (byte)((key >> 3) & 0xFFUL);
-                        int sky = (int)((key >> 11) & 0xFUL);
-                        byte normalizedSky = NormalizeSky(sky);
-                        byte styleIndex = (byte)((key >> 48) & 0xFFUL);
-                        Color32 blockLight = new Color32(
-                            (byte)((key >> 16) & 0xFFUL),
-                            (byte)((key >> 24) & 0xFFUL),
-                            (byte)((key >> 32) & 0xFFUL),
-                            (byte)((key >> 40) & 0xFFUL));
+                        byte normalizedSky = (byte)((key >> 11) & 0xFFUL);
+                        byte r = (byte)((key >> 19) & 0xFFUL);
+                        byte g = (byte)((key >> 27) & 0xFFUL);
+                        byte b = (byte)((key >> 35) & 0xFFUL);
+                        byte a = (r | g | b) != 0 ? (byte)255 : (byte)0;
+                        byte styleIndex = (byte)((key >> 43) & 0xFFUL);
+                        Color32 blockLight = new Color32(r, g, b, a);
 
                         int3 corner0 = sliceOrigin + u * frame.U + v * frame.V + frame.Origin;
                         int3 corner1 = corner0 + height * frame.V;
@@ -438,96 +446,82 @@ namespace reromanlee.BlockyMesher.Meshing
             }
         }
 
-        private void ComputeCornerLight(int cell, int frontCell, int towardU, int towardV, out int sky, out int level, out Color32 blockLight)
+        private void ComputeCornerLight(int frontCell, int towardU, int towardV, out byte normalizedSky, out int brightness, out Color32 blockLight)
         {
-            sky = 0;
-            level = 0;
-            int3 colors = 0;
-            int count = 0;
-            SampleBrightest(frontCell, ref sky, ref level, ref colors, ref count);
+            int skySum = 0;
+            int3 blockLightSum = 0;
+            int sampleCount = 0;
+            AccumulateLight(frontCell, ref skySum, ref blockLightSum, ref sampleCount);
 
             if (HasSmoothLighting)
             {
                 int frontU = frontCell + towardU;
                 int frontV = frontCell + towardV;
-                int ownU = cell + towardU;
-                int ownV = cell + towardV;
                 int frontUV = frontU + towardV;
-                int ownUV = ownU + towardV;
-                int passableMask = AllowsLightBit(frontU)
-                    | (AllowsLightBit(frontV) << 1)
-                    | (AllowsLightBit(ownU) << 2)
-                    | (AllowsLightBit(ownV) << 3)
-                    | (AllowsLightBit(frontUV) << 4)
-                    | (AllowsLightBit(ownUV) << 5);
-
-                int connectedMask = ConnectionTable[passableMask];
-                if ((connectedMask & 1) != 0)
+                bool allowsU = AllowsLight(frontU);
+                bool allowsV = AllowsLight(frontV);
+                if (allowsU)
                 {
-                    SampleBrightest(frontU, ref sky, ref level, ref colors, ref count);
+                    AccumulateLight(frontU, ref skySum, ref blockLightSum, ref sampleCount);
                 }
-                if ((connectedMask & 2) != 0)
+                if (allowsV)
                 {
-                    SampleBrightest(frontV, ref sky, ref level, ref colors, ref count);
+                    AccumulateLight(frontV, ref skySum, ref blockLightSum, ref sampleCount);
                 }
-                if ((connectedMask & 4) != 0)
+                if ((allowsU || allowsV) && AllowsLight(frontUV))
                 {
-                    SampleBrightest(ownU, ref sky, ref level, ref colors, ref count);
-                }
-                if ((connectedMask & 8) != 0)
-                {
-                    SampleBrightest(ownV, ref sky, ref level, ref colors, ref count);
-                }
-                if ((connectedMask & 16) != 0)
-                {
-                    SampleBrightest(frontUV, ref sky, ref level, ref colors, ref count);
-                }
-                if ((connectedMask & 32) != 0)
-                {
-                    SampleBrightest(ownUV, ref sky, ref level, ref colors, ref count);
+                    AccumulateLight(frontUV, ref skySum, ref blockLightSum, ref sampleCount);
                 }
             }
 
-            if (count > 0)
-            {
-                int denominator = count * Layout.LightLevels;
-                int halfDenominator = denominator >> 1;
-                int r = math.min(255, (colors.x * level + halfDenominator) / denominator);
-                int g = math.min(255, (colors.y * level + halfDenominator) / denominator);
-                int b = math.min(255, (colors.z * level + halfDenominator) / denominator);
-                blockLight = new Color32((byte)r, (byte)g, (byte)b, 255);
-            }
-            else
-            {
-                blockLight = new Color32(0, 0, 0, 0);
-            }
+            int denominator = sampleCount * Layout.LightLevels;
+            int halfDenominator = denominator >> 1;
+            normalizedSky = (byte)math.min(255, (skySum * 255 + halfDenominator) / denominator);
+
+            int r = math.min(255, (blockLightSum.x + halfDenominator) / denominator);
+            int g = math.min(255, (blockLightSum.y + halfDenominator) / denominator);
+            int b = math.min(255, (blockLightSum.z + halfDenominator) / denominator);
+            byte a = (r | g | b) != 0 ? (byte)255 : (byte)0;
+            blockLight = new Color32((byte)r, (byte)g, (byte)b, a);
+            brightness = math.max(normalizedSky, math.max(r, math.max(g, b)));
         }
 
-        private void SampleBrightest(int cell, ref int sky, ref int level, ref int3 colors, ref int count)
+        private void AccumulateLight(int cell, ref int skySum, ref int3 blockLightSum, ref int sampleCount)
         {
-            sky = math.max(sky, Sky[cell]);
+            skySum += Sky[cell];
+            sampleCount++;
             int packedLight = BlockLight[cell];
             int candidateLevel = packedLight & LightJob.LevelMask;
-            if (candidateLevel == 0 || candidateLevel < level)
+            if (candidateLevel == 0)
             {
                 return;
             }
-            if (candidateLevel > level)
-            {
-                level = candidateLevel;
-                colors = 0;
-                count = 0;
-            }
             int paletteIndex = math.min(packedLight >> LightJob.ColorShift, LightPalette.Length - 1);
             Color32 color = LightPalette[paletteIndex];
-            colors += new int3(color.r, color.g, color.b);
-            count++;
+            blockLightSum += new int3(color.r, color.g, color.b) * candidateLevel;
         }
 
-        private byte NormalizeSky(int sky)
+        private Color32 ComputeSelfEmission(BlockDescriptor descriptor)
         {
             int maxLevel = Layout.LightLevels;
-            return (byte)math.min(255, (sky * 255 + (maxLevel >> 1)) / maxLevel);
+            int clampedLevel = math.min(descriptor.EmissionLevel, maxLevel);
+            int paletteIndex = math.min(descriptor.LightColorIndex, LightPalette.Length - 1);
+            Color32 color = LightPalette[paletteIndex];
+            int halfMax = maxLevel >> 1;
+            byte r = (byte)math.min(255, (color.r * clampedLevel + halfMax) / maxLevel);
+            byte g = (byte)math.min(255, (color.g * clampedLevel + halfMax) / maxLevel);
+            byte b = (byte)math.min(255, (color.b * clampedLevel + halfMax) / maxLevel);
+            byte a = (r | g | b) != 0 ? (byte)255 : (byte)0;
+            return new Color32(r, g, b, a);
+        }
+
+        private static Color32 MaxColor(Color32 left, Color32 right)
+        {
+            byte r = left.r > right.r ? left.r : right.r;
+            byte g = left.g > right.g ? left.g : right.g;
+            byte b = left.b > right.b ? left.b : right.b;
+            byte a = (r | g | b) != 0 ? (byte)255 : (byte)0;
+            return new Color32(r, g, b, a);
         }
 
         private byte ComputeOcclusionCase(int frontCell, int stepU, int stepV)
@@ -708,7 +702,7 @@ namespace reromanlee.BlockyMesher.Meshing
                 MeshUpdateFlags.DontRecalculateBounds | MeshUpdateFlags.DontValidateIndices | MeshUpdateFlags.DontNotifyMeshUsers);
         }
 
-        private int AllowsLightBit(int cell) => (Flags[cell] & (byte)BlockFlags.AllowsLight) != 0 ? 1 : 0;
+        private bool AllowsLight(int cell) => (Flags[cell] & (byte)BlockFlags.AllowsLight) != 0;
 
         private int IsOpaqueBit(int cell) => (Flags[cell] & (byte)BlockFlags.IsOpaque) != 0 ? 1 : 0;
 

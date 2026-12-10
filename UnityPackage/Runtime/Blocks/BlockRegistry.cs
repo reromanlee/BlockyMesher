@@ -282,8 +282,8 @@ namespace reromanlee.BlockyMesher.Blocks
         [Tooltip("Custom darkest ambient light color for unlit caves (for example dark slate so cave geometry stays readable). Overridden when BlockLighting.DarkestLightColor has alpha > 0.")]
         public Color darkestLightColor = Color.black;
 
-        [Tooltip("Smooth perceptual falloff lift on dim light levels (0 = linear, 1 = soft quadratic ease-out).")]
-        [Range(0f, 1f)] public float lightFalloff;
+        [Tooltip("Smooth darkness falloff curve (0 = linear, 0.5 = quadratic t^2, 1 = cubic t^3). Higher values taper dim levels gently into total darkness.")]
+        [Range(0f, 1f)] public float lightFalloff = 0.5f;
 
         [Tooltip("Alpha cutoff threshold for Cutout render-pass blocks.")]
         [Range(0f, 1f)] public float alphaCutoff = 0.5f;

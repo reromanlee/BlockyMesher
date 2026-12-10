@@ -13,7 +13,7 @@ This guide covers block registry setup, standalone and streamed landscapes, worl
 
 1. Light propagation steps (`Landscape.LightLevels`): set `1..15` (`7` default) per `Landscape` to trade section build time (`0.502 ms` at `7` vs `0.916 ms` at `11` vs `1.207 ms` at `15`, single-threaded Burst) for smoother cave and emitter reach with `0` extra GPU vertex bytes.
 2. Darkest light color (`BlockRegistry.DarkestLightColor` and `BlockLighting.DarkestLightColor`): set a near-zero tint such as `(0.04, 0.05, 0.07, 1)` on `BlockRegistry` in the Inspector so unlit caves stay faintly legible, or override every terrain, item, and cloud globally at runtime via `BlockLighting.DarkestLightColor` (for night vision, deep caves, or biome mood) with `0` mesh rebuilds. Call `BlockLighting.ResetDarkestLightColor()` to hand control back to each `BlockRegistry`.
-3. Light falloff curve (`BlockRegistry.LightFalloff`): blend from `0` (strict linear) toward `1` (quadratic ease-out `x * (2 - x)`) so dim light steps stay readable further into caves without blacking out abruptly.
+3. Light falloff curve (`BlockRegistry.LightFalloff`): smooth convex darkness curve `pow(t, 1 + 2 * lightFalloff)` (`0` = linear, `0.5` default = quadratic `t^2`, `1` = cubic `t^3`, color-space consistent across Gamma and Linear projects) blended smoothly above `DarkestLightColor` so dim light steps taper gently into total darkness without a sudden cutoff.
 
 ```csharp
 using reromanlee.BlockyMesher.Rendering;

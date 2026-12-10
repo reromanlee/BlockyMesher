@@ -38,7 +38,7 @@ Measured on `Hills surface` comparing an unstyled baseline against full `RotateA
 | Unstyled baseline | `2,490` | `0.428` | `0.091` |
 | Varied + tinted | `2,490` | `0.425` | `0.092` |
 
-1. Greedy meshing preserves `100%` of quad merging (`2,490` vs `2,490` vertices, `0.0%` VRAM growth) because `StyleIndex` packs into the 12th byte of `SectionVertex` and free bits `48..55` of `MeshJob.mergeKeys`.
+1. Greedy meshing preserves `100%` of quad merging (`2,490` vs `2,490` vertices, `0.0%` VRAM growth) because `StyleIndex` packs into the 12th byte of `SectionVertex` and `MeshJob.mergeKeys`.
 2. Style metadata is fetched once per vertex (`_SurfaceStyleData`, `2 x N` `Point` LUT, `< 2 KB`), and disabling `IsTextureVariationEnabled` / `IsSubBiomeTintEnabled` (or global `BlockSurface` overrides, or registries with no styled blocks) strips `_BLOCK_VARIATION_ON` and `_BLOCK_TINT_ON` shader variants to `0` GPU ALU and `0` LUT texture fetches.
 
 ### 3D extruded item meshing (`ItemMeshWorkspace`)
