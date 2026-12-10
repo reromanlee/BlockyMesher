@@ -1,6 +1,6 @@
 ### Architecture
 
-`BlockyMesher` `3.2.0` organizes `UnityPackage/Runtime/` as a strict downward `CompositeHierarchy` inside a single runtime assembly (`reromanlee.BlockyMesher.asmdef`): zero-dependency sinks (`Common/`, `Contracts/`) sit beneath seven isolated domain branches (`Blocks/`, `Storage/`, `Meshing/`, `Rendering/`, `Generation/`, `Items/`, `Clouds/`), which root orchestrators (`Landscape`, `LandscapeStreamer`, `SectionBuildScheduler`, `LandscapeMetricsOverlay`, `BlockyItem`, `CloudLayer`) compose with zero sibling-to-sibling or upward dependencies.
+`BlockyMesher` `3.2.1` organizes `UnityPackage/Runtime/` as a strict downward `CompositeHierarchy` inside a single runtime assembly (`reromanlee.BlockyMesher.asmdef`): zero-dependency sinks (`Common/`, `Contracts/`) sit beneath seven isolated domain branches (`Blocks/`, `Storage/`, `Meshing/`, `Rendering/`, `Generation/`, `Items/`, `Clouds/`), which root orchestrators (`Landscape`, `LandscapeStreamer`, `SectionBuildScheduler`, `LandscapeMetricsOverlay`, `BlockyItem`, `CloudLayer`) compose with zero sibling-to-sibling or upward dependencies.
 
 ### Runtime module hierarchy
 
