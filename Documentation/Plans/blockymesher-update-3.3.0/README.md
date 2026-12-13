@@ -1,7 +1,7 @@
 ### BlockyMesher Update 3.3.0 Plan
 
-- Status: In Progress (3/8 tasks complete | Next: B2)
-- Total Estimate: 5h 0m (Remaining: 3h 5m)
+- Status: In Progress (4/8 tasks complete | Next: C1)
+- Total Estimate: 5h 0m (Remaining: 2h 20m)
 - Execution Mode: Parallel waves via Coordinator (`A2` and `B1` write-disjoint after `A1`; `C1` write-disjoint from `A2` and `B2`)
 - Delivery: 1 PR (`feature: voxel props` -> `A, B, C, D`)
 - Goal: Deliver `BlockyMesher` `3.3.0` with palette-indexed `3D` volumetric sub-voxel prop models (`VoxelModelAsset` at default `8` pixels per unit, Burst `3`-axis greedy vertex-color `VoxelMeshJob`, GPU-instanced dual-RP `PropShader.shader` synced to `_BlockySkyColor` and `_BlockyDarkestLightColor`, and `BlockyProp`), `RenderPass.None` light-passing/emitting grid occupancy blocks, zero-rebuild indoor dollhouse Y-cutaway (`Landscape.CutawayLocalY` and `Raycast` height filtering), and an interactive Editor `3D` Pixel Sculptor (`VoxelSculptorWindow` and `VoxelMeshBaker`).
@@ -38,6 +38,6 @@
 | Scope | File | Dependency | Status | Est | Notes |
 | --- | --- | --- | --- | --- | --- |
 | `A` | [a-contracts-and-cutaway.md](a-contracts-and-cutaway.md) | `Independent` | `Complete (2/2)` | `1h 5m` | `VoxelModelAsset`, `RenderPass.None` occupancy, and zero-rebuild `CutawayLocalY`. |
-| `B` | [b-voxel-prop-meshing.md](b-voxel-prop-meshing.md) | `Depends on: A1` | `In Progress (1/2)` | `1h 35m` | Burst `3`-axis greedy `VoxelMeshJob`, dual-RP `PropShader`, and `BlockyProp`. |
+| `B` | [b-voxel-prop-meshing.md](b-voxel-prop-meshing.md) | `Depends on: A1` | `Complete (2/2)` | `1h 35m` | Burst `3`-axis greedy `VoxelMeshJob`, dual-RP `PropShader`, and `BlockyProp`. |
 | `C` | [c-editor-voxel-sculptor.md](c-editor-voxel-sculptor.md) | `Depends on: B1` | `Pending (0/2)` | `1h 20m` | `VoxelMeshBaker`, `.png` slice-strip codec, and `VoxelSculptorWindow`. |
 | `D` | [d-verification-and-release.md](d-verification-and-release.md) | `Depends on: C2` | `Pending (0/2)` | `1h 0m` | EditMode/PlayMode test suites, `Samples~/Raft` showcase, and `3.3.0` metadata. |
