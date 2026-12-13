@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 720" width="1280" height="720" role="img">
-  <title>BlockyMesher 3.0 Architecture Overview</title>
-  <desc>Left-to-right CompositeHierarchy architecture of BlockyMesher 3.0 showing root orchestrators composing isolated domain branches over shared Common and Contracts sinks and Burst, WebGL2, and Android ARM64 targets.</desc>
+  <title>BlockyMesher 3.3 Architecture Overview</title>
+  <desc>Left-to-right CompositeHierarchy architecture of BlockyMesher 3.3 showing root orchestrators composing isolated domain branches including Props over shared Common and Contracts sinks and Burst, WebGL2, and Android ARM64 targets.</desc>
 
   <defs>
     <pattern id="dot-grid" width="24" height="24" patternUnits="userSpaceOnUse">
@@ -29,7 +29,7 @@
   <rect x="0" y="0" width="1280" height="720" rx="12" fill="#F8FAFC" stroke="#CBD5E1" stroke-width="1" />
   <rect x="0" y="0" width="1280" height="720" rx="12" fill="url(#dot-grid)" />
 
-  <text x="640" y="56" text-anchor="middle" class="sans title">BlockyMesher 3.0 Architecture</text>
+  <text x="640" y="56" text-anchor="middle" class="sans title">BlockyMesher 3.3 Architecture</text>
   <text x="640" y="84" text-anchor="middle" class="sans subtitle">Strict downward CompositeHierarchy: root orchestrators, isolated branches, shared sinks, and WebGL2 / Android targets</text>
 
   <text x="184" y="140" text-anchor="middle" class="mono lane">01 / ROOT ORCHESTRATORS</text>
@@ -66,7 +66,7 @@
   <text x="184" y="216" text-anchor="middle" class="sans card-title">Landscape &amp; Streamer</text>
   <text x="184" y="240" text-anchor="middle" class="sans card-sub">World API, events, focus ring</text>
   <rect x="68" y="256" width="232" height="32" rx="6" fill="#DBEAFE" stroke="#3B82F6" stroke-width="1" />
-  <text x="184" y="276" text-anchor="middle" class="mono pill-sky">Events | Raycast | Skip</text>
+  <text x="184" y="276" text-anchor="middle" class="mono pill-sky">Events | Cutaway | Ray</text>
 
   <rect x="56" y="344" width="256" height="124" rx="8" fill="#EFF6FF" stroke="#3B82F6" stroke-width="1.5" />
   <text x="184" y="378" text-anchor="middle" class="sans card-title">SectionBuildScheduler</text>
@@ -75,8 +75,8 @@
   <text x="184" y="438" text-anchor="middle" class="mono pill-sky">BuildUrgent | Compact</text>
 
   <rect x="56" y="506" width="256" height="124" rx="8" fill="#EFF6FF" stroke="#3B82F6" stroke-width="1.5" />
-  <text x="184" y="540" text-anchor="middle" class="sans card-title">BlockyItem &amp; CloudLayer</text>
-  <text x="184" y="564" text-anchor="middle" class="sans card-sub">3D items and sliding sky clouds</text>
+  <text x="184" y="540" text-anchor="middle" class="sans card-title">Props, Items &amp; Clouds</text>
+  <text x="184" y="564" text-anchor="middle" class="sans card-sub">BlockyProp, BlockyItem, CloudLayer</text>
   <rect x="68" y="580" width="232" height="32" rx="6" fill="#DBEAFE" stroke="#3B82F6" stroke-width="1" />
   <text x="184" y="600" text-anchor="middle" class="mono pill-sky">Instanced | 0 B Drift</text>
 
@@ -94,11 +94,11 @@
 
   <rect x="400" y="416" width="356" height="64" rx="8" fill="#EEF2FF" stroke="#6366F1" stroke-width="1.5" />
   <text x="578" y="442" text-anchor="middle" class="mono branch-title">Rendering/</text>
-  <text x="578" y="464" text-anchor="middle" class="sans card-sub">BlockShader (mip-0 AO), CrackShader, Lighting</text>
+  <text x="578" y="464" text-anchor="middle" class="sans card-sub">BlockShader, PropShader, Cutaway, Lighting</text>
 
   <rect x="400" y="496" width="356" height="64" rx="8" fill="#EEF2FF" stroke="#6366F1" stroke-width="1.5" />
-  <text x="578" y="522" text-anchor="middle" class="mono branch-title">Items/</text>
-  <text x="578" y="544" text-anchor="middle" class="sans card-sub">ItemMeshJob, ItemMeshWorkspace, ItemShader</text>
+  <text x="578" y="522" text-anchor="middle" class="mono branch-title">Items/ &amp; Props/</text>
+  <text x="578" y="544" text-anchor="middle" class="sans card-sub">ItemMeshJob, VoxelMeshJob, Workspaces</text>
 
   <rect x="400" y="576" width="356" height="64" rx="8" fill="#EEF2FF" stroke="#6366F1" stroke-width="1.5" />
   <text x="578" y="602" text-anchor="middle" class="mono branch-title">Clouds/</text>
@@ -116,7 +116,7 @@
 
   <rect x="852" y="340" width="376" height="132" rx="8" fill="#FFFBEB" stroke="#F59E0B" stroke-width="1.5" />
   <text x="1040" y="372" text-anchor="middle" class="sans card-title">Contracts/ Behavior-Free DTOs</text>
-  <text x="1040" y="396" text-anchor="middle" class="sans card-sub">BlockDefinition, ItemBuildSettings, CloudSettings</text>
+  <text x="1040" y="396" text-anchor="middle" class="sans card-sub">BlockDefinition, VoxelModelAsset, RenderPass.None</text>
   <rect x="868" y="418" width="168" height="34" rx="6" fill="#FEF3C7" stroke="#F59E0B" stroke-width="1" />
   <text x="952" y="439" text-anchor="middle" class="mono pill-amber">ISectionBuildPolicy</text>
   <rect x="1044" y="418" width="168" height="34" rx="6" fill="#FEF3C7" stroke="#F59E0B" stroke-width="1" />
@@ -126,7 +126,7 @@
   <text x="1040" y="534" text-anchor="middle" class="sans card-title">Burst Jobs + WebGL2 / Android</text>
   <text x="1040" y="558" text-anchor="middle" class="sans card-sub">URP + Built-in RP (#pragma target 3.5, ARM64)</text>
   <rect x="868" y="582" width="108" height="36" rx="6" fill="#D1FAE5" stroke="#10B981" stroke-width="1" />
-  <text x="922" y="604" text-anchor="middle" class="mono pill-emerald">12 B / 16 B</text>
+  <text x="922" y="604" text-anchor="middle" class="mono pill-emerald">12 / 16 / 20 B</text>
   <rect x="986" y="582" width="108" height="36" rx="6" fill="#D1FAE5" stroke="#10B981" stroke-width="1" />
   <text x="1040" y="604" text-anchor="middle" class="mono pill-emerald">0 B hot GC</text>
   <rect x="1104" y="582" width="108" height="36" rx="6" fill="#D1FAE5" stroke="#10B981" stroke-width="1" />

@@ -1,27 +1,28 @@
 ### About BlockyMesher
 
-Data-oriented voxel engine for Unity 2022.3 LTS through Unity 6+, built on Jobs and Burst for streaming cubic worlds, 3D extruded items, and volumetric sky clouds on WebGL and Android.
+Data-oriented voxel engine for Unity 2022.3 LTS through Unity 6+, built on Jobs and Burst for streaming worlds, 3D sub-voxel props, extruded items, and volumetric clouds on WebGL and Android.
 
 ![Endless terrain with caves and volumetric sky clouds](Documentation/Assets/terrain.jpg)
 
 ![Colored light, 3D extruded items, and standalone raft](Documentation/Assets/blockymesher-collage.png)
 
-Attach `Landscape` to any `GameObject` for moving block structures such as rafts and vehicles, add `LandscapeStreamer` for endless procedural terrain, drop `BlockyItem` onto objects for greedy-extruded 3D pixel items, and add `CloudLayer` for infinite cell-snapped volumetric sky clouds. Generation, lighting, meshing, colliders, items, and clouds execute in Burst jobs on worker threads or inside a main-thread frame budget on single-threaded WebGL.
+Attach `Landscape` to any `GameObject` for moving block structures such as rafts and vehicles, add `LandscapeStreamer` for endless procedural terrain, drop `BlockyProp` and `BlockyItem` for greedy 3D sub-voxel props and extruded pixel items, and add `CloudLayer` for infinite volumetric sky clouds. Generation, lighting, meshing, colliders, props, items, and clouds execute in Burst jobs on worker threads or inside a main-thread frame budget on single-threaded WebGL.
 
-Version `3.2.0` adds GPU per-block texture variation (orientation symmetry, texel-snapped UV offset, multi-tile variant slices, and brightness jitter), seeded sub-biome `Gradient` tinting via baked LUTs, zero-cost WebGL/Android quality toggles (`BlockSurface` and `BlockRegistry`), and seamless dual-scale `Raft` ocean ripples with `0` extra GPU vertex bytes, `0 B` world storage growth, and `100%` greedy meshing preserved.
+Version `3.3.0` adds palette-indexed `3D` sub-voxel props (`VoxelModelAsset` at `8` PPU default, Burst `3`-axis greedy `VoxelMeshJob`, GPU-instanced dual-RP `PropShader`, and `BlockyProp`), meshless `RenderPass.None` grid occupancy for light-emitting or collidable props, zero-rebuild indoor dollhouse cutaway (`Landscape.CutawayLocalY`), and an interactive Editor `3D` Pixel Sculptor (`VoxelSculptorWindow`, `.png` slice strips, and in-place `VoxelMeshBaker`).
 
 ### Features
 
 1. Standalone block structures and endless streaming terrain with public world events.
 2. Watertight hybrid greedy meshing inside `12`-byte vertices with zero T-junction pinholes and compact neighborhood copy.
 3. GPU per-block texture variation (rotation, mirror, texel shift, multi-tile variants) and seeded sub-biome `Gradient` tinting with `0 B` world data and zero-cost quality toggles.
-4. Burst greedy-merged 3D extruded item meshes (`16x16`, `32x32`, `64x64`, sprites) and Editor baker.
-5. Animated infinite volumetric and flat sky clouds with two-pass depth prepass and radial horizon fade.
-6. Configurable `1..15` light levels, `16`-color block light, custom darkest cave color, smooth falloff, and `256`-tile mip-`0` AO.
-7. Dual URP and Built-in RP shaders (`#pragma target 3.5`) synced via global `_BlockySkyColor`, `_BlockyDarkestLightColor`, and `_BlockyWorldSeed`.
-8. Budgeted WebGL2 and Android `ARM64` execution with `0 B` steady-state managed allocations.
-9. CRC-32 framed binary edit persistence, auto-compacting storage, and immediate VRAM release.
-10. Merged mesh and box colliders with collidable-only raycast filtering.
+4. Palette-indexed `3D` sub-voxel props (`VoxelModelAsset`, Burst `3`-axis greedy `VoxelMeshJob`, GPU-instanced `BlockyProp`), meshless `RenderPass.None` occupancy, zero-rebuild `Landscape.CutawayLocalY` dollhouse clipping, and interactive Editor `3D` Pixel Sculptor.
+5. Burst greedy-merged 3D extruded item meshes (`16x16`, `32x32`, `64x64`, sprites) and Editor baker.
+6. Animated infinite volumetric and flat sky clouds with two-pass depth prepass and radial horizon fade.
+7. Configurable `1..15` light levels, `16`-color block light, custom darkest cave color, smooth falloff, and `256`-tile mip-`0` AO.
+8. Dual URP and Built-in RP shaders (`#pragma target 3.5`) synced via global `_BlockySkyColor`, `_BlockyDarkestLightColor`, and `_BlockyWorldSeed`.
+9. Budgeted WebGL2 and Android `ARM64` execution with `0 B` steady-state managed allocations.
+10. CRC-32 framed binary edit persistence, auto-compacting storage, and immediate VRAM release.
+11. Merged mesh and box colliders with collidable-only and cutaway-aware raycast filtering.
 
 ![BlockyMesher overview](Documentation/Assets/blockymesher-overview.svg)
 
@@ -31,7 +32,7 @@ Detailed about features - see [FEATURES.md](Documentation/FEATURES.md). Detailed
 
 Measured in Unity `6000.5.11f1` (`19` worker threads): section builds finish in `0.076..0.599 ms` parallel (`0.343..2.335 ms` single-threaded Burst) using `289.0 KB` of native work memory at default `7` light levels (`0.173 ms` parallel / `0.916 ms` 1-thread at `11` levels; `0.241 ms` / `1.207 ms` at `15` levels), cutting flat room vertices by `91.6%` (`176` vs `2,096`) with zero T-junction cracks. Endless hills at view radius `8` (`293` columns, `309` draw calls, `181.8k` triangles) stream in `96 ms` and hold `4.12 MB` of blocks plus `5.20 MB` of GPU-only meshes (`0 B` CPU copy).
 
-3D extruded items build in `0.006 ms` (`16x16`, `81.2%` fewer vertices than naive cubes), `0.016 ms` (`32x32`, `88.0%` fewer), and `0.048 ms` (`64x64`, `93.5%` fewer) with `0 B` steady-state workspace allocation. Sky clouds translate smoothly every frame (`0 B` GC, `0` remeshes on `99%` of frames) and rebuild on cell crossings in `0.030..0.096 ms` (`Volumetric`, `312..968` tris) or `0.012..0.033 ms` (`Flat`, `60..200` tris).
+3D sub-voxel props (`20 B` `VoxelVertex`, `16`-bit indices, `0 B` steady-state `VoxelMeshWorkspace` rebuilds) merge `8x8x8` uniform cubes from `384` exposed faces to `6` greedy quads (`98.4%` reduction) and `8x8x8` hollow furnaces from `498` exposed faces to `27` greedy quads (`94.6%` reduction) while sharing one GPU-instanced material across distinct prop models. 3D extruded items build in `0.006 ms` (`16x16`, `81.2%` fewer vertices than naive cubes), `0.016 ms` (`32x32`, `88.0%` fewer), and `0.048 ms` (`64x64`, `93.5%` fewer) with `0 B` steady-state workspace allocation. Sky clouds translate smoothly every frame (`0 B` GC, `0` remeshes on `99%` of frames) and rebuild on cell crossings in `0.030..0.096 ms` (`Volumetric`, `312..968` tris) or `0.012..0.033 ms` (`Flat`, `60..200` tris).
 
 Detailed about performance - see [PERFORMANCE.md](Documentation/PERFORMANCE.md).
 
@@ -75,15 +76,22 @@ BlockLighting.SkyColor = new Color(0.14f, 0.16f, 0.30f);
 BlockLighting.DarkestLightColor = new Color(0.04f, 0.05f, 0.07f, 1f);
 BlockSurface.WorldSeed = 12345u;
 BlockSurface.TextureVariationOverride = true;
+landscape.CutawayLocalY = 4f;
 ```
 
-Extrude 2D pixel art into `1 x 1 x (1 / max(W, H))` opaque 3D items via `BlockyItem` or `ItemMeshBuilder`, and add `CloudLayer` for infinite animated volumetric sky clouds:
+Render palette-indexed 3D sub-voxel props via `BlockyProp` (or `VoxelMeshBuilder`), extrude 2D pixel art into `1 x 1 x (1 / max(W, H))` opaque 3D items via `BlockyItem` or `ItemMeshBuilder`, and add `CloudLayer` for infinite animated volumetric sky clouds:
 
 ```csharp
 using reromanlee.BlockyMesher;
 using reromanlee.BlockyMesher.Contracts;
 using reromanlee.BlockyMesher.Items;
+using reromanlee.BlockyMesher.Props;
 using UnityEngine;
+
+BlockyProp prop = propObject.AddComponent<BlockyProp>();
+prop.Model = workbenchModel;
+prop.CutawayLandscape = landscape;
+prop.SetLighting(1f, new Color(1f, 0.72f, 0.32f, 1f));
 
 Mesh swordMesh = ItemMeshBuilder.Build(swordTexture, ItemBuildSettings.Default);
 

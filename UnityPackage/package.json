@@ -1,8 +1,8 @@
 {
   "name": "com.reromanlee.blockymesher",
-  "version": "3.2.1",
+  "version": "3.3.0",
   "displayName": "BlockyMesher",
-  "description": "Data-oriented voxel engine built on Unity Jobs and Burst for standalone block objects, infinite streaming worlds, 3D extruded item meshes, and animated volumetric sky clouds across WebGL, Android, and desktop on URP and Built-in RP.",
+  "description": "Data-oriented voxel engine built on Unity Jobs and Burst for standalone block objects, infinite streaming worlds, 3D sub-voxel props, 3D extruded item meshes, and animated volumetric sky clouds across WebGL, Android, and desktop on URP and Built-in RP.",
   "unity": "2022.3",
   "dependencies": {
     "com.unity.burst": "1.8.18",
@@ -25,6 +25,7 @@
     "webgl",
     "android",
     "items",
+    "props",
     "clouds",
     "urp"
   ],
@@ -36,7 +37,7 @@
     },
     {
       "displayName": "Raft",
-      "description": "Standalone block pattern landscape floating on water with merged box colliders, runtime editing, and physics buoyancy.",
+      "description": "Standalone block pattern landscape floating on water with merged box colliders, runtime editing, glowing RenderPass.None plus BlockyProp deck lantern, and physics buoyancy.",
       "path": "Samples~/Raft"
     },
     {

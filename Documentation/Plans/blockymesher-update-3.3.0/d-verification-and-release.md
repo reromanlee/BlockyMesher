@@ -10,7 +10,7 @@ Scope `D` verifies all `3.3.0` contracts across EditMode and PlayMode test suite
   - Action: Author EditMode tests covering `8x8x8` uniform/checkerboard/hollow-furnace greedy quad counts, empty-grid bounds safety, dimension clamping, `VoxelSliceStripCodec` lossless round-trip and `> 255`-color rejection, `RenderPass.None` neighbor face retention + `LightJob` propagation, and `Landscape.CutawayLocalY` raycast filtering; author PlayMode tests verifying `BlockyProp` GPU-instanced material sharing and deterministic teardown.
   - Verify: Unity CLI EditMode and PlayMode test suites on `6000.5.11f1` exit `0` with `100%` pass rate and `0` console warnings.
 
-- [ ] D2. Update samples, documentation, and 3.3.0 changelog metadata (Depends on: D1 | Tier: Low | Effort: Medium | Est: 25m)
+- [x] D2. Update samples, documentation, and 3.3.0 changelog metadata (Depends on: D1 | Tier: Low | Effort: Medium | Est: 25m)
   - Context: Showcases `BlockyProp` and `RenderPass.None` in `Samples~/Raft` and aligns `UnityPackage/package.json`, `README.md`, `Documentation/`, and `CHANGELOG.md` for `3.3.0`.
   - Scope & Entry: `Scope: UnityPackage/package.json, Samples~/, Documentation/, README.md, CHANGELOG.md`, `Entry: UnityPackage/package.json`, `CHANGELOG.md`, `Documentation/Changelogs/BlockyMesher-3.3.0.md` (new), `Documentation/FEATURES.md`
   - Action: Bump `UnityPackage/package.json` to `3.3.0`; document `BlockyProp`, `VoxelModelAsset`, `VoxelSculptorWindow`, `RenderPass.None`, and `CutawayLocalY` across `README.md`, `Documentation/FEATURES.md`, `Documentation/ARCHITECTURE.md` (updating `Documentation/Assets/` `.svg` overview if needed under `blueprint-diagram`), and `Documentation/USAGE.md`; add `Documentation/Changelogs/BlockyMesher-3.3.0.md` and `CHANGELOG.md` entry.
