@@ -446,28 +446,31 @@ namespace reromanlee.BlockyMesher.Blocks
                         owners.Add(block.id, block);
                     }
 
-                    for (int faceIndex = 0; faceIndex < FaceDirections.Count; faceIndex++)
+                    if (block.renderPass != RenderPass.None)
                     {
-                        FaceDirection face = (FaceDirection)faceIndex;
-                        int layer = block.textures[face];
-                        if (layer < 0)
+                        for (int faceIndex = 0; faceIndex < FaceDirections.Count; faceIndex++)
                         {
-                            problems.Add($"{block.name}: {face} texture layer {layer} is negative.");
-                        }
-                        else if (layer >= layerCount)
-                        {
-                            problems.Add($"{block.name}: {face} texture layer {layer} doesn't exist, the texture array has {layerCount} layers.");
-                        }
-                        else
-                        {
-                            int variantCount = block.textureVariation.VariantCountOn(face);
-                            if (variantCount > 1 && layer + variantCount > layerCount)
+                            FaceDirection face = (FaceDirection)faceIndex;
+                            int layer = block.textures[face];
+                            if (layer < 0)
                             {
-                                problems.Add($"{block.name}: {face} uses {variantCount} texture variants starting at layer {layer}, exceeding the {layerCount} available texture layers.");
+                                problems.Add($"{block.name}: {face} texture layer {layer} is negative.");
                             }
-                        }
+                            else if (layer >= layerCount)
+                            {
+                                problems.Add($"{block.name}: {face} texture layer {layer} doesn't exist, the texture array has {layerCount} layers.");
+                            }
+                            else
+                            {
+                                int variantCount = block.textureVariation.VariantCountOn(face);
+                                if (variantCount > 1 && layer + variantCount > layerCount)
+                                {
+                                    problems.Add($"{block.name}: {face} uses {variantCount} texture variants starting at layer {layer}, exceeding the {layerCount} available texture layers.");
+                                }
+                            }
 
-                        compiledStyles.RegisterFace(block, face);
+                            compiledStyles.RegisterFace(block, face);
+                        }
                     }
 
                     if (block.emissionLevel > 0)
@@ -544,40 +547,19 @@ namespace reromanlee.BlockyMesher.Blocks
             for (int blockIndex = 0; blockIndex < validBlocks.Count; blockIndex++)
             {
                 BlockDefinition block = validBlocks[blockIndex];
-                BlockFlags flags = BlockFlags.IsVisible;
-                if (block.renderPass == RenderPass.Opaque)
-                {
-                    flags |= BlockFlags.IsOpaque;
-                }
-                else if (block.allowsLight)
-                {
-                    flags |= BlockFlags.AllowsLight;
-                }
-                if (block.isCollidable)
-                {
-                    flags |= BlockFlags.IsCollidable;
-                }
-                if (block.hidesSameNeighborFaces)
-                {
-                    flags |= BlockFlags.HidesSameNeighbor;
-                }
-
                 int colorIndex = block.emissionLevel > 0 ? Mathf.Max(0, palette.IndexOf(PackColor(block.lightColor))) : 0;
-                table.Blocks[block.id] = new BlockDescriptor
-                {
-                    Flags = flags,
-                    Pass = block.renderPass,
-                    EmissionLevel = (byte)Mathf.Clamp(block.emissionLevel, 0, BlockDefinition.MaxEmissionLevel),
-                    LightColorIndex = (byte)colorIndex,
-                };
+                table.Blocks[block.id] = BlockLookupTable.CreateDescriptor(block, (byte)colorIndex);
 
-                int baseFaceOffset = block.id * FaceDirections.Count;
-                for (int faceIndex = 0; faceIndex < FaceDirections.Count; faceIndex++)
+                if (block.renderPass != RenderPass.None)
                 {
-                    FaceDirection face = (FaceDirection)faceIndex;
-                    int layer = block.textures[face];
-                    table.FaceTextureLayers[baseFaceOffset + faceIndex] = (byte)Mathf.Clamp(layer, 0, MaxTextureLayers - 1);
-                    table.FaceSurfaceStyles[baseFaceOffset + faceIndex] = compiledStyles.RegisterFace(block, face);
+                    int baseFaceOffset = block.id * FaceDirections.Count;
+                    for (int faceIndex = 0; faceIndex < FaceDirections.Count; faceIndex++)
+                    {
+                        FaceDirection face = (FaceDirection)faceIndex;
+                        int layer = block.textures[face];
+                        table.FaceTextureLayers[baseFaceOffset + faceIndex] = (byte)Mathf.Clamp(layer, 0, MaxTextureLayers - 1);
+                        table.FaceSurfaceStyles[baseFaceOffset + faceIndex] = compiledStyles.RegisterFace(block, face);
+                    }
                 }
             }
 
@@ -687,7 +669,7 @@ namespace reromanlee.BlockyMesher.Blocks
                 for (int blockIndex = 0; blockIndex < blocks.Length; blockIndex++)
                 {
                     BlockDefinition block = blocks[blockIndex];
-                    if (block == null || block.id < 1 || block.id > BlockDefinition.MaxId || !seenIds.Add(block.id))
+                    if (block == null || block.id < 1 || block.id > BlockDefinition.MaxId || !seenIds.Add(block.id) || block.renderPass == RenderPass.None)
                     {
                         continue;
                     }
