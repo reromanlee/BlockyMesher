@@ -4,9 +4,9 @@
 
 Scope `D` verifies all `3.3.0` contracts across EditMode and PlayMode test suites on Unity `6000.5.11f1` (and `2022.3.62f3`), demonstrates a glowing `RenderPass.None` + `BlockyProp` lantern/furnace on `Samples~/Raft`, and updates UPM manifests, `Documentation/`, `blueprint-diagram` architecture assets, and modular changelogs.
 
-- [ ] D1. Add EditMode and PlayMode tests for voxel props, RenderPass.None, and cutaway (Depends on: C2 | Tier: Middle | Effort: High | Est: 35m)
+- [x] D1. Add EditMode and PlayMode tests for voxel props, RenderPass.None, and cutaway (Depends on: C2 | Tier: Middle | Effort: High | Est: 35m)
   - Context: Proves greedy face reduction, `0 B` steady-state workspace rebuilds, `RenderPass.None` light emission without section faces, `CutawayLocalY` raycast pass-through, and `.png` slice round-trips.
-  - Scope & Entry: `Scope: UnityPackage/Tests/`, `Entry: UnityPackage/Tests/EditMode/VoxelMeshBuilderTests.cs` (new), `UnityPackage/Tests/EditMode/RenderPassNoneAndCutawayTests.cs` (new), `UnityPackage/Tests/PlayMode/BlockyPropPlayModeTests.cs` (new)
+  - Scope & Entry: `Scope: UnityPackage/Tests/`, `Entry: UnityPackage/Tests/Editor/VoxelMeshBuilderTests.cs` (new), `UnityPackage/Tests/Editor/RenderPassNoneAndCutawayTests.cs` (new), `UnityPackage/Tests/Runtime/BlockyPropPlayModeTests.cs` (new)
   - Action: Author EditMode tests covering `8x8x8` uniform/checkerboard/hollow-furnace greedy quad counts, empty-grid bounds safety, dimension clamping, `VoxelSliceStripCodec` lossless round-trip and `> 255`-color rejection, `RenderPass.None` neighbor face retention + `LightJob` propagation, and `Landscape.CutawayLocalY` raycast filtering; author PlayMode tests verifying `BlockyProp` GPU-instanced material sharing and deterministic teardown.
   - Verify: Unity CLI EditMode and PlayMode test suites on `6000.5.11f1` exit `0` with `100%` pass rate and `0` console warnings.
 
