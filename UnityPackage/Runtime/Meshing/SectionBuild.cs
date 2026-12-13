@@ -66,6 +66,7 @@ namespace reromanlee.BlockyMesher.Meshing
         public int PassMask => _passMask[0];
         public Bounds ComputedBounds => _meshBounds[0];
         public int VertexCount => _hasMeshData ? _meshData[0].vertexCount : 0;
+        public int CollisionVertexCount => _hasCollisionData ? _collisionData[0].vertexCount : 0;
         public NativeList<BoxRange> Boxes => _boxes;
 
         /// <summary>Ensures native neighborhood buffers match the requested light-level layout (0 B when unchanged).</summary>

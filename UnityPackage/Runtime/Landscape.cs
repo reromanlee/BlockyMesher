@@ -55,6 +55,7 @@ namespace reromanlee.BlockyMesher
         private SectionBuildScheduler _scheduler;
         private CrackOverlay _crackOverlay;
         private int _batchDepth;
+        private float? _cutawayLocalY;
         private Camera _cachedMainCamera;
         private readonly FrameBudgetClock _clock = new FrameBudgetClock();
         private readonly ThroughputMeter _buildRate = new ThroughputMeter();
@@ -65,6 +66,10 @@ namespace reromanlee.BlockyMesher
             get => registry;
             set
             {
+                if (registry != null && registry != value)
+                {
+                    registry.SetCutawayOwner(this, false);
+                }
                 registry = value;
                 Restart();
             }
@@ -167,6 +172,26 @@ namespace reromanlee.BlockyMesher
 
         public int HeightBlocks => sectionsPerColumn * SectionGrid.Size;
         public bool IsReady => _storage != null;
+
+        /// <summary>
+        /// Optional local-space Y cutaway plane for indoor dollhouse views. When assigned, clips rendered
+        /// section geometry above this local Y in zero mesh rebuilds and skips <see cref="Raycast"/> blocks
+        /// at or above this height unless <c>ignoreCutaway</c> is true.
+        /// </summary>
+        public float? CutawayLocalY
+        {
+            get => _cutawayLocalY;
+            set
+            {
+                float? sanitized = value.HasValue && float.IsNaN(value.Value) ? null : value;
+                if (_cutawayLocalY == sanitized)
+                {
+                    return;
+                }
+                _cutawayLocalY = sanitized;
+                ApplyCutaway();
+            }
+        }
 
         internal FrameBudgetClock Clock => _clock;
         internal BlockStorage Storage => _storage;
@@ -428,7 +453,12 @@ namespace reromanlee.BlockyMesher
         }
 
         /// <summary>Grid-space Amanatides and Woo DDA raycast caching the active BlockColumn across steps.</summary>
-        public bool Raycast(Ray ray, float maxDistanceMeters, out BlockHit hit, bool includeNonCollidable = true)
+        public bool Raycast(
+            Ray ray,
+            float maxDistanceMeters,
+            out BlockHit hit,
+            bool includeNonCollidable = true,
+            bool ignoreCutaway = false)
         {
             hit = default;
             if (_storage == null || maxDistanceMeters <= 0f)
@@ -458,10 +488,12 @@ namespace reromanlee.BlockyMesher
             int2 cachedColumnPosition = new int2(int.MinValue, int.MinValue);
             BlockColumn cachedColumn = null;
             int worldHeight = _storage.HeightBlocks;
+            bool hasActiveCutaway = !ignoreCutaway && _cutawayLocalY.HasValue;
+            float cutawayY = hasActiveCutaway ? _cutawayLocalY.Value : 0f;
 
             while (traveled <= segmentLength)
             {
-                if ((uint)block.y < (uint)worldHeight)
+                if ((uint)block.y < (uint)worldHeight && (!hasActiveCutaway || block.y < cutawayY))
                 {
                     int2 columnPosition = new int2(block.x >> 4, block.z >> 4);
                     if (!columnPosition.Equals(cachedColumnPosition))
@@ -475,7 +507,8 @@ namespace reromanlee.BlockyMesher
                         if (blockId != 0)
                         {
                             BlockDescriptor descriptor = _table[blockId];
-                            if (descriptor.HasFlag(BlockFlags.IsVisible) && (includeNonCollidable || descriptor.HasFlag(BlockFlags.IsCollidable)))
+                            bool isHittableBlock = descriptor.HasFlag(BlockFlags.IsVisible) || descriptor.Pass == RenderPass.None;
+                            if (isHittableBlock && (includeNonCollidable || descriptor.HasFlag(BlockFlags.IsCollidable)))
                             {
                                 hit = new BlockHit
                                 {
@@ -612,6 +645,7 @@ namespace reromanlee.BlockyMesher
             _storage = new BlockStorage(sectionsPerColumn, _table.Blocks);
             _scheduler = new SectionBuildScheduler(transform, _storage, _table, registry, _clock);
             _scheduler.SetUseLocalSectionOrigin(IsNonIdentityTransform());
+            ApplyCutaway();
             ApplySettings(false);
             if (pattern != null)
             {
@@ -624,6 +658,10 @@ namespace reromanlee.BlockyMesher
         private void Shutdown()
         {
             BlockSurface.Changed -= HandleSurfaceSettingsChanged;
+            if (registry != null)
+            {
+                registry.SetCutawayOwner(this, false);
+            }
             ShuttingDown?.Invoke();
             _crackOverlay?.Dispose();
             _crackOverlay = null;
@@ -644,6 +682,15 @@ namespace reromanlee.BlockyMesher
             {
                 registry.ApplyQualityOverrides(BlockSurface.TextureVariationOverride, BlockSurface.SubBiomeTintOverride);
             }
+        }
+
+        private void ApplyCutaway()
+        {
+            if (registry != null)
+            {
+                registry.SetCutawayOwner(this, _cutawayLocalY.HasValue && isActiveAndEnabled);
+            }
+            _scheduler?.SetCutawayLocalY(_cutawayLocalY);
         }
 
         private bool IsNonIdentityTransform()
