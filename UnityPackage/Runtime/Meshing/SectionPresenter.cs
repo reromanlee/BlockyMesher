@@ -19,6 +19,7 @@ namespace reromanlee.BlockyMesher.Meshing
         public const MeshColliderCookingOptions CookingOptions = MeshColliderCookingOptions.UseFastMidphase;
         private const int MaxRetainedBoxColliders = 32;
         private static readonly int SectionOriginPropertyId = Shader.PropertyToID("_SectionOrigin");
+        private static readonly int CutawayParamsPropertyId = Shader.PropertyToID("_BlockyCutawayParams");
 
         public readonly GameObject GameObject;
 
@@ -27,7 +28,9 @@ namespace reromanlee.BlockyMesher.Meshing
         private readonly List<BoxCollider> _boxColliders = new List<BoxCollider>();
         private Material[] _assignedMaterials;
         private MaterialPropertyBlock _propertyBlock;
-        private bool _hasLocalSectionOrigin;
+        private bool _useLocalSectionOrigin;
+        private float? _cutawayLocalY;
+        private bool _hasPropertyBlockApplied;
         private MeshCollider _meshCollider;
         private Mesh _collisionMesh;
         private JobHandle _cookingHandle;
@@ -64,14 +67,16 @@ namespace reromanlee.BlockyMesher.Meshing
             }
         }
 
-        public void Show(int3 sectionPosition, bool useLocalSectionOrigin = false)
+        public void Show(int3 sectionPosition, bool useLocalSectionOrigin = false, float? cutawayLocalY = null)
         {
             Position = sectionPosition;
 #if UNITY_EDITOR
             GameObject.name = $"Section {sectionPosition.x} {sectionPosition.y} {sectionPosition.z}";
 #endif
             GameObject.transform.localPosition = (float3)(sectionPosition * SectionGrid.Size);
-            SetUseLocalSectionOrigin(useLocalSectionOrigin);
+            _useLocalSectionOrigin = useLocalSectionOrigin;
+            _cutawayLocalY = cutawayLocalY;
+            ApplyPropertyBlock();
             if (!GameObject.activeSelf)
             {
                 GameObject.SetActive(true);
@@ -80,26 +85,39 @@ namespace reromanlee.BlockyMesher.Meshing
 
         public void SetUseLocalSectionOrigin(bool useLocalSectionOrigin)
         {
-            if (_meshRenderer == null)
+            if (_useLocalSectionOrigin == useLocalSectionOrigin)
             {
                 return;
             }
-            if (useLocalSectionOrigin)
+            _useLocalSectionOrigin = useLocalSectionOrigin;
+            ApplyPropertyBlock();
+        }
+
+        public void SetCutawayLocalY(float? cutawayLocalY)
+        {
+            if (_cutawayLocalY == cutawayLocalY)
             {
-                if (_propertyBlock == null)
-                {
-                    _propertyBlock = new MaterialPropertyBlock();
-                }
-                _propertyBlock.SetVector(
-                    SectionOriginPropertyId,
-                    new Vector4(Position.x * SectionGrid.Size, Position.y * SectionGrid.Size, Position.z * SectionGrid.Size, 1f));
-                _meshRenderer.SetPropertyBlock(_propertyBlock);
-                _hasLocalSectionOrigin = true;
+                return;
             }
-            else if (_hasLocalSectionOrigin)
+            _cutawayLocalY = cutawayLocalY;
+            ApplyPropertyBlock();
+        }
+
+        public void ClearVisualMesh()
+        {
+            if (_meshFilter != null)
             {
-                _meshRenderer.SetPropertyBlock(null);
-                _hasLocalSectionOrigin = false;
+                _meshFilter.sharedMesh = null;
+            }
+            if (Mesh != null)
+            {
+                UnityObjectLifecycle.Destroy(Mesh);
+                Mesh = null;
+            }
+            if (_meshRenderer != null && _assignedMaterials != null && _assignedMaterials.Length > 0)
+            {
+                _meshRenderer.sharedMaterials = System.Array.Empty<Material>();
+                _assignedMaterials = null;
             }
         }
 
@@ -237,6 +255,41 @@ namespace reromanlee.BlockyMesher.Meshing
             {
                 _meshCollider.enabled = false;
             }
+        }
+
+        private void ApplyPropertyBlock()
+        {
+            if (_meshRenderer == null)
+            {
+                return;
+            }
+            bool hasCutaway = _cutawayLocalY.HasValue;
+            if (!_useLocalSectionOrigin && !hasCutaway)
+            {
+                if (_hasPropertyBlockApplied)
+                {
+                    _meshRenderer.SetPropertyBlock(null);
+                    _hasPropertyBlockApplied = false;
+                }
+                return;
+            }
+
+            if (_propertyBlock == null)
+            {
+                _propertyBlock = new MaterialPropertyBlock();
+            }
+            _propertyBlock.SetVector(
+                SectionOriginPropertyId,
+                _useLocalSectionOrigin
+                    ? new Vector4(Position.x * SectionGrid.Size, Position.y * SectionGrid.Size, Position.z * SectionGrid.Size, 1f)
+                    : Vector4.zero);
+            _propertyBlock.SetVector(
+                CutawayParamsPropertyId,
+                hasCutaway
+                    ? new Vector4(_cutawayLocalY.Value - Position.y * SectionGrid.Size, _cutawayLocalY.Value, Position.y * SectionGrid.Size, 1f)
+                    : Vector4.zero);
+            _meshRenderer.SetPropertyBlock(_propertyBlock);
+            _hasPropertyBlockApplied = true;
         }
 
         private void SetBoxColliderCount(int activeCount)

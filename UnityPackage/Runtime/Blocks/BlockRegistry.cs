@@ -31,6 +31,7 @@ namespace reromanlee.BlockyMesher.Blocks
 
         internal const string VariationKeyword = "_BLOCK_VARIATION_ON";
         internal const string TintKeyword = "_BLOCK_TINT_ON";
+        internal const string CutawayKeyword = "_BLOCK_CUTAWAY_ON";
 
         private const int RenderPassCount = 3;
         private const int PassMaskCombinationCount = 1 << RenderPassCount;
@@ -305,6 +306,7 @@ namespace reromanlee.BlockyMesher.Blocks
         [NonSerialized] private Texture2D tintGradientsTexture;
         [NonSerialized] private bool? variationQualityOverride;
         [NonSerialized] private bool? tintQualityOverride;
+        [NonSerialized] private readonly List<UnityEngine.Object> cutawayOwners = new List<UnityEngine.Object>();
         [NonSerialized] private bool hasLoggedMissingShader;
 
         public float OcclusionStrength
@@ -399,6 +401,31 @@ namespace reromanlee.BlockyMesher.Blocks
 
         internal Texture2D SurfaceStyleDataTexture => surfaceStyleDataTexture;
         internal Texture2D TintGradientsTexture => tintGradientsTexture;
+        internal bool IsCutawayKeywordEnabled => HasActiveCutawayOwners();
+
+        internal void SetCutawayOwner(UnityEngine.Object owner, bool isEnabled)
+        {
+            if (owner == null)
+            {
+                return;
+            }
+
+            PruneDestroyedCutawayOwners();
+            int existingIndex = FindCutawayOwnerIndex(owner);
+            if (isEnabled)
+            {
+                if (existingIndex < 0)
+                {
+                    cutawayOwners.Add(owner);
+                }
+            }
+            else if (existingIndex >= 0)
+            {
+                cutawayOwners.RemoveAt(existingIndex);
+            }
+
+            SyncCutawayKeywordToMaterials();
+        }
 
         /// <summary>Returns configuration problems that cause rendering or persistence errors; empty when valid.</summary>
         public List<string> Validate()
@@ -446,28 +473,31 @@ namespace reromanlee.BlockyMesher.Blocks
                         owners.Add(block.id, block);
                     }
 
-                    for (int faceIndex = 0; faceIndex < FaceDirections.Count; faceIndex++)
+                    if (block.renderPass != RenderPass.None)
                     {
-                        FaceDirection face = (FaceDirection)faceIndex;
-                        int layer = block.textures[face];
-                        if (layer < 0)
+                        for (int faceIndex = 0; faceIndex < FaceDirections.Count; faceIndex++)
                         {
-                            problems.Add($"{block.name}: {face} texture layer {layer} is negative.");
-                        }
-                        else if (layer >= layerCount)
-                        {
-                            problems.Add($"{block.name}: {face} texture layer {layer} doesn't exist, the texture array has {layerCount} layers.");
-                        }
-                        else
-                        {
-                            int variantCount = block.textureVariation.VariantCountOn(face);
-                            if (variantCount > 1 && layer + variantCount > layerCount)
+                            FaceDirection face = (FaceDirection)faceIndex;
+                            int layer = block.textures[face];
+                            if (layer < 0)
                             {
-                                problems.Add($"{block.name}: {face} uses {variantCount} texture variants starting at layer {layer}, exceeding the {layerCount} available texture layers.");
+                                problems.Add($"{block.name}: {face} texture layer {layer} is negative.");
                             }
-                        }
+                            else if (layer >= layerCount)
+                            {
+                                problems.Add($"{block.name}: {face} texture layer {layer} doesn't exist, the texture array has {layerCount} layers.");
+                            }
+                            else
+                            {
+                                int variantCount = block.textureVariation.VariantCountOn(face);
+                                if (variantCount > 1 && layer + variantCount > layerCount)
+                                {
+                                    problems.Add($"{block.name}: {face} uses {variantCount} texture variants starting at layer {layer}, exceeding the {layerCount} available texture layers.");
+                                }
+                            }
 
-                        compiledStyles.RegisterFace(block, face);
+                            compiledStyles.RegisterFace(block, face);
+                        }
                     }
 
                     if (block.emissionLevel > 0)
@@ -544,40 +574,19 @@ namespace reromanlee.BlockyMesher.Blocks
             for (int blockIndex = 0; blockIndex < validBlocks.Count; blockIndex++)
             {
                 BlockDefinition block = validBlocks[blockIndex];
-                BlockFlags flags = BlockFlags.IsVisible;
-                if (block.renderPass == RenderPass.Opaque)
-                {
-                    flags |= BlockFlags.IsOpaque;
-                }
-                else if (block.allowsLight)
-                {
-                    flags |= BlockFlags.AllowsLight;
-                }
-                if (block.isCollidable)
-                {
-                    flags |= BlockFlags.IsCollidable;
-                }
-                if (block.hidesSameNeighborFaces)
-                {
-                    flags |= BlockFlags.HidesSameNeighbor;
-                }
-
                 int colorIndex = block.emissionLevel > 0 ? Mathf.Max(0, palette.IndexOf(PackColor(block.lightColor))) : 0;
-                table.Blocks[block.id] = new BlockDescriptor
-                {
-                    Flags = flags,
-                    Pass = block.renderPass,
-                    EmissionLevel = (byte)Mathf.Clamp(block.emissionLevel, 0, BlockDefinition.MaxEmissionLevel),
-                    LightColorIndex = (byte)colorIndex,
-                };
+                table.Blocks[block.id] = BlockLookupTable.CreateDescriptor(block, (byte)colorIndex);
 
-                int baseFaceOffset = block.id * FaceDirections.Count;
-                for (int faceIndex = 0; faceIndex < FaceDirections.Count; faceIndex++)
+                if (block.renderPass != RenderPass.None)
                 {
-                    FaceDirection face = (FaceDirection)faceIndex;
-                    int layer = block.textures[face];
-                    table.FaceTextureLayers[baseFaceOffset + faceIndex] = (byte)Mathf.Clamp(layer, 0, MaxTextureLayers - 1);
-                    table.FaceSurfaceStyles[baseFaceOffset + faceIndex] = compiledStyles.RegisterFace(block, face);
+                    int baseFaceOffset = block.id * FaceDirections.Count;
+                    for (int faceIndex = 0; faceIndex < FaceDirections.Count; faceIndex++)
+                    {
+                        FaceDirection face = (FaceDirection)faceIndex;
+                        int layer = block.textures[face];
+                        table.FaceTextureLayers[baseFaceOffset + faceIndex] = (byte)Mathf.Clamp(layer, 0, MaxTextureLayers - 1);
+                        table.FaceSurfaceStyles[baseFaceOffset + faceIndex] = compiledStyles.RegisterFace(block, face);
+                    }
                 }
             }
 
@@ -617,6 +626,7 @@ namespace reromanlee.BlockyMesher.Blocks
 
             CompiledSurfaceStyles compiledStyles = CompileSurfaceStyles();
             SyncSurfaceLookupsToMaterials(compiledStyles);
+            SyncCutawayKeywordToMaterials();
 
             float clampedOcclusion = Mathf.Clamp01(occlusionStrength);
             float clampedDirectional = Mathf.Clamp01(directionalShading);
@@ -687,7 +697,7 @@ namespace reromanlee.BlockyMesher.Blocks
                 for (int blockIndex = 0; blockIndex < blocks.Length; blockIndex++)
                 {
                     BlockDefinition block = blocks[blockIndex];
-                    if (block == null || block.id < 1 || block.id > BlockDefinition.MaxId || !seenIds.Add(block.id))
+                    if (block == null || block.id < 1 || block.id > BlockDefinition.MaxId || !seenIds.Add(block.id) || block.renderPass == RenderPass.None)
                     {
                         continue;
                     }
@@ -937,9 +947,65 @@ namespace reromanlee.BlockyMesher.Blocks
         private void OnDisable()
         {
             ReleaseMaterials();
+            cutawayOwners.Clear();
             variationQualityOverride = null;
             tintQualityOverride = null;
             hasLoggedMissingShader = false;
+        }
+
+        private bool HasActiveCutawayOwners()
+        {
+            PruneDestroyedCutawayOwners();
+            return cutawayOwners.Count > 0;
+        }
+
+        private void PruneDestroyedCutawayOwners()
+        {
+            for (int index = cutawayOwners.Count - 1; index >= 0; index--)
+            {
+                if (cutawayOwners[index] == null)
+                {
+                    cutawayOwners.RemoveAt(index);
+                }
+            }
+        }
+
+        private int FindCutawayOwnerIndex(UnityEngine.Object owner)
+        {
+            for (int index = 0; index < cutawayOwners.Count; index++)
+            {
+                if (ReferenceEquals(cutawayOwners[index], owner))
+                {
+                    return index;
+                }
+            }
+            return -1;
+        }
+
+        private void SyncCutawayKeywordToMaterials()
+        {
+            if (materials == null || !UnityObjectLifecycle.IsGraphicsDeviceAvailable)
+            {
+                return;
+            }
+
+            bool shouldEnableCutaway = HasActiveCutawayOwners();
+            for (int passIndex = 0; passIndex < materials.Length; passIndex++)
+            {
+                Material material = materials[passIndex];
+                if (material == null)
+                {
+                    continue;
+                }
+                if (shouldEnableCutaway)
+                {
+                    material.EnableKeyword(CutawayKeyword);
+                }
+                else
+                {
+                    material.DisableKeyword(CutawayKeyword);
+                }
+            }
         }
 
         private static Vector4 PackRegistrySeed(uint seed)

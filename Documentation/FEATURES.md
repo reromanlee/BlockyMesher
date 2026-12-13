@@ -1,6 +1,6 @@
 ### Features
 
-`BlockyMesher` `3.2.1` is a data-oriented voxel engine for Unity `2022.3` LTS through Unity `6+`, engineered for WebGL2, Android (`ARM64` IL2CPP), desktop, and headless servers across URP and Built-in RP.
+`BlockyMesher` `3.3.0` is a data-oriented voxel engine for Unity `2022.3` LTS through Unity `6+`, engineered for WebGL2, Android (`ARM64` IL2CPP), desktop, and headless servers across URP and Built-in RP.
 
 ### Standalone and streamed landscapes
 
@@ -22,6 +22,15 @@
 2. Seeded sub-biome `Gradient` tinting (`BlockSubBiomeTint`): author multi-key Unity `Gradient`s per block with face masks (`BlockFaceMask`), `strength`, `scaleBlocks` (`1..255`), optional `verticalInfluence` (`0..1`), and smooth vs block-snapped (`isSnappedToBlocks`) stepping. `BlockRegistry` bakes active styles into tiny transient LUT textures (`_SurfaceStyleData` fetched once per vertex, `_TintGradients` sampled at explicit LOD `0` on tinted fragments only) driven by lightweight integer-hashed 2D value noise with `0 B` world/block storage growth.
 3. Zero-cost quality toggles and moving-landscape stability: `BlockRegistry.IsTextureVariationEnabled`, `BlockRegistry.IsSubBiomeTintEnabled`, and global `BlockSurface` overrides (`TextureVariationOverride`, `SubBiomeTintOverride`, `WorldSeed`, auto-synced from `TerrainGenerator.seed`) strip `_BLOCK_VARIATION_ON` and `_BLOCK_TINT_ON` shader variants completely when disabled or unused; non-identity moving `Landscape` instances lock variation and tint via `_SectionOrigin` while static identity terrain keeps `0` `MaterialPropertyBlock`s and `100%` URP SRP Batcher compatibility.
 4. Mipmap seam protection and ocean ripples: `BlockShader.shader` captures `ddx`/`ddy` uniformly before UV transforms and samples via `SampleGrad` across URP Forward, URP `DepthOnly` cutout parity, and Built-in RP Forward; `Samples~/Raft/Water.shader` blends dual-scale rotated counter-drifting ripples with subtle ocean tint drift to eliminate visible water tiling.
+
+### 3D sub-voxel props, RenderPass.None, and indoor cutaway
+
+1. Palette-indexed `3D` sub-voxel prop models (`VoxelModelAsset` in `Contracts/`): stores `1..64` per-axis volumetric grids (`PixelsPerUnit` `1..64`, default `8`, `Pivot`, up to `255` solid `Color32` entries with `0` reserved for air) for single-block stations (`8x8x8`), multi-block furniture (`16x8x8`), doors (`8x16x8`), and socketed character gear with `0` texture PNG dependencies.
+2. Burst `3`-axis greedy vertex-color meshing (`VoxelMeshJob`, `VoxelMeshWorkspace`, `VoxelMeshBuilder`): culls touching internal sub-voxel faces across `6` directions and merges coplanar same-color faces into `20`-byte `VoxelVertex` quads (`16`-bit indices, `0 B` steady-state workspace rebuilds, `98.4%` quad reduction on `8x8x8` uniform cubes and `94.6%` on `8x8x8` hollow furnaces).
+3. GPU-instanced `BlockyProp` and `PropShader.shader`: shares one instanced material across all distinct prop models (`reromanlee/BlockyMesher/Prop`, URP `14.0.0+` + Built-in RP, `#pragma target 3.5`), syncs globally to `_BlockySkyColor` and `_BlockyDarkestLightColor`, supports ahead-of-time readable `PrebakedMesh` assets, and drives per-prop `TintColor`, `BlockLightColor`, `SkyLightLevel`, and `DirectionalShading` via `MaterialPropertyBlock`.
+4. Meshless grid occupancy (`RenderPass.None = 3`): clears `BlockFlags.IsVisible` and `BlockFlags.IsOpaque` so `MeshJob` emits `0` section faces and keeps neighboring floor or wall quads exposed while preserving `LightJob` skylight passage and colored light emission, `CollisionJobs` box/mesh colliders, `Landscape.Raycast`, and `"BMED"` `v2` `EditJournal` persistence.
+5. Zero-rebuild indoor dollhouse cutaway (`Landscape.CutawayLocalY`): activates `_BLOCK_CUTAWAY_ON` via ref-counted `BlockRegistry` owners and pushes per-section `_BlockyCutawayParams` through cached `MaterialPropertyBlock`s (`0` section rebuilds) across `BlockShader.shader` and `PropShader.shader` while filtering clipped roof blocks out of `Landscape.Raycast` (`ignoreCutaway: true` bypasses filtering).
+6. Interactive Editor `3D` Pixel Sculptor (`Window > BlockyMesher > 3D Voxel Sculptor`, `VoxelSculptorWindow`, `VoxelModelAssetEditor`), lossless horizontal Y-slice `.png` strip exchange (`VoxelSliceStripCodec` with `> 255`-color rejection and atomic file writes), and in-place GUID-preserving readable `.asset` mesh baking (`VoxelMeshBaker`).
 
 ### 3D extruded pixel items
 

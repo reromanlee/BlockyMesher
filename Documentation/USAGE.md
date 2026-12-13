@@ -1,6 +1,6 @@
 ### Usage
 
-This guide covers block registry setup, standalone and streamed landscapes, world events, 3D extruded items, animated volumetric sky clouds, custom Burst generation steps, WebGL and Android deployment, and the bundled samples.
+This guide covers block registry setup, standalone and streamed landscapes, world events, 3D sub-voxel props, meshless `RenderPass.None` occupancy, indoor dollhouse cutaway, 3D extruded items, animated volumetric sky clouds, custom Burst generation steps, WebGL and Android deployment, and the bundled samples.
 
 ### Block registry and shader controls
 
@@ -106,6 +106,49 @@ public sealed class PlayerBlockController : MonoBehaviour
     private void HandleColumnLoaded(Vector2Int columnPosition) { }
 }
 ```
+
+### 3D sub-voxel props, RenderPass.None, and indoor cutaway
+
+Create palette-indexed `VoxelModelAsset` assets (`Assets > Create > BlockyMesher > Voxel Model`) and sculpt them in `Window > BlockyMesher > 3D Voxel Sculptor` (`VoxelSculptorWindow`) or exchange horizontal Y-slice `.png` strips via `VoxelSliceStripCodec`. Bake persistent readable `.asset` meshes ahead of time via `Assets > Create > BlockyMesher > Bake 3D Voxel Prop Mesh` (`VoxelMeshBaker`, preserving GUIDs across rebakes), pair grid-snapped props with `RenderPass.None` occupancy blocks for light emission and colliders without double faces, and toggle `Landscape.CutawayLocalY` for zero-rebuild dollhouse roofs.
+
+```csharp
+using reromanlee.BlockyMesher;
+using reromanlee.BlockyMesher.Contracts;
+using UnityEngine;
+
+public sealed class PropStationPlacer : MonoBehaviour
+{
+    [SerializeField] private Landscape landscape;
+    [SerializeField] private BlockDefinition lanternOccupancyBlock; // RenderPass.None, emissionLevel = 7
+    [SerializeField] private VoxelModelAsset lanternModel;
+    [SerializeField] private Mesh optionalPrebakedMesh;
+
+    public BlockyProp PlaceLantern(Vector3Int cell)
+    {
+        landscape.SetBlock(cell, lanternOccupancyBlock);
+
+        var holder = new GameObject("LanternProp");
+        holder.transform.SetParent(landscape.transform, false);
+        holder.transform.localPosition = new Vector3(cell.x + 0.5f, cell.y, cell.z + 0.5f);
+
+        BlockyProp prop = holder.AddComponent<BlockyProp>();
+        prop.PrebakedMesh = optionalPrebakedMesh;
+        prop.Model = lanternModel;
+        prop.CutawayLandscape = landscape;
+        prop.SetLighting(1f, lanternOccupancyBlock.lightColor);
+        return prop;
+    }
+
+    public void SetIndoorCutaway(float? roofLocalY)
+    {
+        landscape.CutawayLocalY = roofLocalY;
+    }
+}
+```
+
+1. `BlockyProp` shares one GPU-instanced `PropShader.shader` material across all distinct `VoxelModelAsset` models (split only by cutaway keyword), driving per-instance `TintColor`, `BlockLightColor`, `SkyLightLevel`, and `DirectionalShading` via `MaterialPropertyBlock`.
+2. `RenderPass.None` skips section face emission and neighbor face culling while keeping `LightJob` emission/transparency, `CollisionJobs` colliders, `Landscape.Raycast`, and `"BMED"` `v2` `EditJournal` persistence active.
+3. Setting `Landscape.CutawayLocalY` triggers `0` section rebuilds, clips fragments above `CutawayLocalY` in `BlockShader.shader` and `PropShader.shader`, and skips clipped blocks in `Landscape.Raycast` unless `ignoreCutaway: true` is passed.
 
 ### 3D extruded item meshes and Editor baking
 
@@ -261,15 +304,19 @@ Cross-Origin-Resource-Policy: cross-origin
 Import `Infinite Terrain`, `Raft`, and `Item Showcase` from `Package Manager > BlockyMesher > Samples`. All three samples work with both `com.unity.inputsystem` (activated automatically via optional `InputSystem/` subfolder `.asmdef` bridges) and Legacy Input Manager.
 
 1. `InfiniteTerrain`: fly camera (`WASD`, `Space`/`Ctrl`, `Shift`), break (`LMB`), place (`RMB`), hotbar (`1..9` or wheel), save/load edits (`F5`/`F9`), day/night toggle (`T`), animated volumetric `CloudLayer`, and metrics overlay (`F1`).
-2. `Raft`: standalone `Rigidbody` landscape with `ColliderMode.Boxes` and buoyancy; remove (`LMB`), add (`RMB`), orbit (`Alt + drag` or `MMB`), save pattern (`S`), and launch copy (`Space`).
+2. `Raft`: standalone `Rigidbody` landscape with `ColliderMode.Boxes`, buoyancy, and a glowing `RenderPass.None` + `BlockyProp` deck lantern; remove (`LMB`), add (`RMB`), orbit (`Alt + drag` or `MMB`), save pattern (`S`), and launch copy (`Space`).
 3. `ItemShowcase`: `16x16` and `32x32` 3D extruded items plus `4` shared-material atlas sprites; orbit (`drag`), zoom (`scroll`), pause spin (`Space`), day/night torch glow (`L`), and directional shading (`Q`/`E`).
 
 | Type | Namespace | Responsibility |
 | --- | --- | --- |
-| `Landscape` | `reromanlee.BlockyMesher` | Storage ownership, `LightLevels` (`1..15`), edits (`GetBlock`, `SetBlock`, `Fill`, `Place`, `Export`, `Clear`, `BatchEdits`), `BlockChanged`, `AreaChanged`, `TryGetSurfaceY`, filtered `Raycast`, `ShowCrack`/`HideCrack`, `GetMetrics` |
+| `Landscape` | `reromanlee.BlockyMesher` | Storage ownership, `LightLevels` (`1..15`), `CutawayLocalY`, edits (`GetBlock`, `SetBlock`, `Fill`, `Place`, `Export`, `Clear`, `BatchEdits`), `BlockChanged`, `AreaChanged`, `TryGetSurfaceY`, cutaway-aware `Raycast`, `ShowCrack`/`HideCrack`, `GetMetrics` |
 | `LandscapeStreamer` | `reromanlee.BlockyMesher` | Endless streaming (`FocusPoints`, `ViewRadiusColumns`, `PhysicsRadiusColumns`, `ColumnLoaded`, `ColumnUnloading`, `SaveEdits`, `LoadEdits`, `ClearEdits`) |
+| `BlockyProp` | `reromanlee.BlockyMesher` | GPU-instanced 3D sub-voxel prop component (`Model`, `PrebakedMesh`, `IsGreedyMeshingEnabled`, `TintColor`, `BlockLightColor`, `SkyLightLevel`, `DirectionalShading`, `CutawayLandscape`, `CutawayLocalY`, `SetLighting`) |
 | `BlockyItem` | `reromanlee.BlockyMesher` | Instanced 3D extruded pixel item component (`Sprite`, `Texture`, `PrebakedMesh`, `TintColor`, `BlockLightColor`, `SkyLightLevel`, `DirectionalShading`) |
 | `CloudLayer` | `reromanlee.BlockyMesher` | Infinite animated sky cloud layer (`RenderMode`, `AltitudeMeters`, `CellSizeMeters`, `ThicknessMeters`, `ViewRadiusCells`, `DriftSpeedMetersPerSecond`, `Step`, `SetPatternMask`) |
+| `VoxelMeshBuilder`, `VoxelMeshWorkspace` | `Props` | Burst `3`-axis greedy sub-voxel prop mesher (`Build`, `BuildInto`, `20 B` `VoxelVertex`, `0 B` steady-state workspace) |
+| `VoxelModelAsset`, `VoxelBuildSettings` | `Contracts` | Palette-indexed `1..64` sub-voxel asset (`PixelsPerUnit`, `Pivot`, `Palette`, `Voxels`, `Resize`) and prop build settings |
+| `VoxelSculptorWindow`, `VoxelMeshBaker`, `VoxelSliceStripCodec` | `Editor` | Interactive `3D` Pixel Sculptor window, GUID-preserving readable `.asset` mesh baker, and lossless Y-slice `.png` codec |
 | `ItemMeshBuilder`, `ItemMeshWorkspace` | `Items` | Burst greedy 3D item extrusion (`Build`, `BuildInto`, `0 B` steady-state workspace) |
 | `CloudPatternMask`, `CloudMeshWorkspace` | `Clouds` | Seamless periodic cloud mask and `0 B` Burst sliding-window cloud mesher |
 | `BlockDefinition`, `BlockRegistry` | `Contracts`, `Blocks` | Block metadata assets (`emissionLevel` `0..15`, `BlockTextureVariation`, `BlockSubBiomeTint`), texture/occlusion/crack/LUT arrays, validation, shader controls (`OcclusionStrength`, `DirectionalShading`, `MinimumLight`, `DarkestLightColor`, `LightFalloff`, `AlphaCutoff`, `IsTextureVariationEnabled`, `IsSubBiomeTintEnabled`, `WorldSeed`, `GetMaterial`) |

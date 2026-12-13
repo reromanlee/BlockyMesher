@@ -23,6 +23,7 @@ MonoBehaviour:
   - {fileID: 11400000, guid: 9c0c3596aeec5cc4997f4626cd0dd275, type: 2}
   - {fileID: 11400000, guid: 58b1f3fc92eab2c49b539e6e06539f74, type: 2}
   - {fileID: 11400000, guid: 589fc11a44627a745aa2156eee61bfde, type: 2}
+  - {fileID: 11400000, guid: 1d58ce5d1df1442bbf17af6d3ef2d4f2, type: 2}
   textures: {fileID: 18700000, guid: ac2cf9ea3aa8a0941bf920775fb40aaa, type: 3}
   shader: {fileID: 4800000, guid: af98194ab52116f49a126cf11eff28eb, type: 3}
   ambientOcclusion: {fileID: 18700000, guid: 0cf711af18e20b24e98671684fbaa881, type: 3}

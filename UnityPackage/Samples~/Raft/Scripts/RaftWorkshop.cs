@@ -5,18 +5,23 @@ using UnityEngine;
 namespace reromanlee.BlockyMesher.Samples
 {
     /// <summary>
-    /// Edits the raft and launches copies of it. Left-click removes a block, right-click adds one
-    /// against the face under the mouse. Press S to export the raft into a BlockPattern and Space
-    /// to launch a new raft built from that pattern.
+    /// Edits the raft, showcases a glowing RenderPass.None occupancy block paired with a 3D BlockyProp deck
+    /// lantern, and launches copies of it. Left-click removes a block, right-click adds one against the face
+    /// under the mouse. Press S to export the raft into a BlockPattern and Space to launch a new raft.
     /// </summary>
     public sealed class RaftWorkshop : MonoBehaviour
     {
+        private static readonly Vector3Int DeckLanternCell = new Vector3Int(2, 1, 4);
+
         [SerializeField] private Landscape raft;
         [SerializeField] private Water water;
         [SerializeField] private BlockDefinition placedBlock;
         [SerializeField] private Camera sceneCamera;
 
         private BlockPattern _design;
+        private VoxelModelAsset _deckLanternModel;
+        private BlockyProp _deckLanternProp;
+        private ushort _lanternSlotBlockId;
         private int _launchedCount;
         private string _statusMessage = "";
         private float _statusMessageEndSeconds;
@@ -26,6 +31,20 @@ namespace reromanlee.BlockyMesher.Samples
             if (raft != null)
             {
                 _design = raft.Pattern;
+                AttachDeckLanternShowcase();
+            }
+        }
+
+        private void OnDestroy()
+        {
+            if (raft != null)
+            {
+                raft.BlockChanged -= HandleRaftBlockChanged;
+            }
+            if (_deckLanternModel != null)
+            {
+                Destroy(_deckLanternModel);
+                _deckLanternModel = null;
             }
         }
 
@@ -90,6 +109,99 @@ namespace reromanlee.BlockyMesher.Samples
             copy.AddComponent<Buoyancy>().Water = water;
             copy.SetActive(true);
             ShowMessage($"Launched raft {_launchedCount}");
+        }
+
+        private void AttachDeckLanternShowcase()
+        {
+            if (raft.Registry == null || raft.Registry.blocks == null)
+            {
+                return;
+            }
+
+            BlockDefinition lanternSlot = null;
+            for (int index = 0; index < raft.Registry.blocks.Length; index++)
+            {
+                BlockDefinition candidate = raft.Registry.blocks[index];
+                if (candidate != null && candidate.renderPass == RenderPass.None)
+                {
+                    lanternSlot = candidate;
+                    break;
+                }
+            }
+
+            if (lanternSlot == null)
+            {
+                return;
+            }
+
+            _lanternSlotBlockId = (ushort)lanternSlot.id;
+            if (raft.GetBlock(DeckLanternCell) == 0)
+            {
+                raft.SetBlock(DeckLanternCell, lanternSlot);
+            }
+
+            _deckLanternModel = CreateDeckLanternModel();
+            var lanternObject = new GameObject("DeckLanternProp");
+            lanternObject.transform.SetParent(raft.transform, false);
+            lanternObject.transform.localPosition = new Vector3(
+                DeckLanternCell.x + 0.5f,
+                DeckLanternCell.y,
+                DeckLanternCell.z + 0.5f);
+
+            _deckLanternProp = lanternObject.AddComponent<BlockyProp>();
+            _deckLanternProp.Model = _deckLanternModel;
+            _deckLanternProp.CutawayLandscape = raft;
+            _deckLanternProp.SetLighting(1f, lanternSlot.lightColor);
+            raft.BlockChanged += HandleRaftBlockChanged;
+        }
+
+        private void HandleRaftBlockChanged(Vector3Int blockPosition, ushort blockId)
+        {
+            if (_deckLanternProp != null && blockPosition == DeckLanternCell)
+            {
+                _deckLanternProp.gameObject.SetActive(blockId == _lanternSlotBlockId);
+            }
+        }
+
+        private static VoxelModelAsset CreateDeckLanternModel()
+        {
+            VoxelModelAsset model = VoxelModelAsset.Create(8, 8, 8, VoxelModelAsset.DefaultPixelsPerUnit, new Vector3(0.5f, 0f, 0.5f));
+            model.name = "RaftDeckLantern";
+            model.Palette = new[]
+            {
+                new Color32(0, 0, 0, 0),
+                new Color32(62, 68, 78, 255),
+                new Color32(106, 76, 48, 255),
+                new Color32(255, 198, 96, 255),
+            };
+
+            for (int y = 0; y < 8; y++)
+            {
+                for (int z = 1; z < 7; z++)
+                {
+                    for (int x = 1; x < 7; x++)
+                    {
+                        bool isPedestal = y == 0;
+                        bool isCap = y == 6;
+                        bool isHandle = y == 7 && x >= 3 && x <= 4 && z >= 3 && z <= 4;
+                        bool isCornerPost = y >= 1 && y <= 5 && (x == 1 || x == 6) && (z == 1 || z == 6);
+                        bool isFlameCore = y >= 2 && y <= 4 && x >= 3 && x <= 4 && z >= 3 && z <= 4;
+                        if (isPedestal)
+                        {
+                            model.SetVoxel(x, y, z, 2);
+                        }
+                        else if (isCap || isHandle || isCornerPost)
+                        {
+                            model.SetVoxel(x, y, z, 1);
+                        }
+                        else if (isFlameCore)
+                        {
+                            model.SetVoxel(x, y, z, 3);
+                        }
+                    }
+                }
+            }
+            return model;
         }
 
         private void ShowMessage(string text)

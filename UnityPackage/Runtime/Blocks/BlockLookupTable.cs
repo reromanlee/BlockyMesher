@@ -37,6 +37,54 @@ namespace reromanlee.BlockyMesher.Blocks
 
         public byte FaceSurfaceStyle(int blockId, int faceIndex) => FaceSurfaceStyles[blockId * FaceDirections.Count + faceIndex];
 
+        /// <summary>
+        /// Compiles a <see cref="BlockDefinition"/> into a blittable <see cref="BlockDescriptor"/>.
+        /// <see cref="RenderPass.None"/> omits <see cref="BlockFlags.IsVisible"/> and <see cref="BlockFlags.IsOpaque"/>
+        /// so section meshing emits zero faces while lighting, colliders, raycasts, and storage stay active.
+        /// </summary>
+        public static BlockDescriptor CreateDescriptor(BlockDefinition block, byte lightColorIndex)
+        {
+            if (block == null)
+            {
+                return BlockDescriptor.Air;
+            }
+
+            BlockFlags flags = BlockFlags.None;
+            if (block.renderPass != RenderPass.None)
+            {
+                flags |= BlockFlags.IsVisible;
+                if (block.renderPass == RenderPass.Opaque)
+                {
+                    flags |= BlockFlags.IsOpaque;
+                }
+                else if (block.allowsLight)
+                {
+                    flags |= BlockFlags.AllowsLight;
+                }
+                if (block.hidesSameNeighborFaces)
+                {
+                    flags |= BlockFlags.HidesSameNeighbor;
+                }
+            }
+            else if (block.allowsLight)
+            {
+                flags |= BlockFlags.AllowsLight;
+            }
+
+            if (block.isCollidable)
+            {
+                flags |= BlockFlags.IsCollidable;
+            }
+
+            return new BlockDescriptor
+            {
+                Flags = flags,
+                Pass = block.renderPass,
+                EmissionLevel = (byte)Mathf.Clamp(block.emissionLevel, 0, BlockDefinition.MaxEmissionLevel),
+                LightColorIndex = block.emissionLevel > 0 ? lightColorIndex : (byte)0,
+            };
+        }
+
         public void Dispose()
         {
             if (Blocks.IsCreated)

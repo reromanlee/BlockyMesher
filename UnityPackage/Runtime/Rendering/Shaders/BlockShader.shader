@@ -16,6 +16,7 @@ Shader "reromanlee/BlockyMesher/Blocks"
         [HideInInspector] [NoScaleOffset] _TintGradients ("Sub-Biome Tint Gradients", 2D) = "white" {}
         [HideInInspector] _RegistryWorldSeed ("Registry World Seed", Vector) = (0, 0, 0, 0)
         [HideInInspector] _SectionOrigin ("Section Origin", Vector) = (0, 0, 0, 0)
+        [HideInInspector] _BlockyCutawayParams ("Cutaway Parameters", Vector) = (0, 0, 0, 0)
         [HideInInspector] _SrcBlend ("Source Blend", Float) = 1
         [HideInInspector] _DstBlend ("Destination Blend", Float) = 0
         [HideInInspector] _ZWrite ("Depth Write", Float) = 1
@@ -46,6 +47,7 @@ Shader "reromanlee/BlockyMesher/Blocks"
             float4 _TintGradients_TexelSize;
             float4 _RegistryWorldSeed;
             float4 _SectionOrigin;
+            float4 _BlockyCutawayParams;
         CBUFFER_END
 
         TEXTURE2D_ARRAY(_Textures);
@@ -228,6 +230,15 @@ Shader "reromanlee/BlockyMesher/Blocks"
             return blockSpacePos - FaceNormal(faceIndex) * 0.5;
         }
 
+        float ComputeCutawayDistance(float3 positionOS, uint faceIndex)
+        {
+            if (_BlockyCutawayParams.w <= 0.5)
+            {
+                return 1.0;
+            }
+            return _BlockyCutawayParams.x - (positionOS.y - FaceNormal(faceIndex).y * 0.001);
+        }
+
         uint HashBlockFace(int3 cell, uint faceIndex, uint seed)
         {
             uint h = (uint)cell.x * 374761393u + (uint)cell.y * 668265263u + (uint)cell.z * 2246822519u;
@@ -370,6 +381,7 @@ Shader "reromanlee/BlockyMesher/Blocks"
             #pragma multi_compile_local _ _ALPHATEST_ON
             #pragma multi_compile_local _ _BLOCK_VARIATION_ON
             #pragma multi_compile_local _ _BLOCK_TINT_ON
+            #pragma multi_compile_local _ _BLOCK_CUTAWAY_ON
 
             struct Varyings
             {
@@ -382,6 +394,9 @@ Shader "reromanlee/BlockyMesher/Blocks"
                     float3 blockPos : TEXCOORD4;
                     nointerpolation float4 styleA : TEXCOORD5;
                     nointerpolation float4 styleB : TEXCOORD6;
+                #endif
+                #if defined(_BLOCK_CUTAWAY_ON)
+                    float cutawayDistance : TEXCOORD7;
                 #endif
             };
 
@@ -420,15 +435,23 @@ Shader "reromanlee/BlockyMesher/Blocks"
                         output.styleB = 0.0;
                     }
                 #endif
+                #if defined(_BLOCK_CUTAWAY_ON)
+                    output.cutawayDistance = ComputeCutawayDistance(positionOS, faceIndex);
+                #endif
                 return output;
             }
 
             half4 Frag(Varyings input) : SV_Target
             {
                 #if defined(_BLOCK_VARIATION_ON)
-                    // Capture derivatives uniformly before frac/rotation to prevent mipmap border seams on GLES3/WebGL2.
+                    // Capture derivatives uniformly before clip/frac/rotation to prevent mipmap border seams on GLES3/WebGL2.
                     float2 uvDx = ddx(input.uv);
                     float2 uvDy = ddy(input.uv);
+                #endif
+                #if defined(_BLOCK_CUTAWAY_ON)
+                    clip(input.cutawayDistance);
+                #endif
+                #if defined(_BLOCK_VARIATION_ON)
                     float2 sampleUV;
                     float sampleLayer;
                     half jitterScale;
@@ -502,6 +525,7 @@ Shader "reromanlee/BlockyMesher/Blocks"
             #pragma fragment DepthFrag
             #pragma multi_compile_local _ _ALPHATEST_ON
             #pragma multi_compile_local _ _BLOCK_VARIATION_ON
+            #pragma multi_compile_local _ _BLOCK_CUTAWAY_ON
 
             struct DepthVaryings
             {
@@ -511,6 +535,9 @@ Shader "reromanlee/BlockyMesher/Blocks"
                 #if defined(_ALPHATEST_ON) && defined(_BLOCK_VARIATION_ON)
                     float3 blockPos : TEXCOORD2;
                     nointerpolation float4 styleA : TEXCOORD3;
+                #endif
+                #if defined(_BLOCK_CUTAWAY_ON)
+                    float cutawayDistance : TEXCOORD4;
                 #endif
             };
 
@@ -538,15 +565,23 @@ Shader "reromanlee/BlockyMesher/Blocks"
                         output.styleA = 0.0;
                     }
                 #endif
+                #if defined(_BLOCK_CUTAWAY_ON)
+                    output.cutawayDistance = ComputeCutawayDistance(positionOS, faceIndex);
+                #endif
                 return output;
             }
 
             half DepthFrag(DepthVaryings input) : SV_Target
             {
+                #if defined(_ALPHATEST_ON) && defined(_BLOCK_VARIATION_ON)
+                    float2 uvDx = ddx(input.uv);
+                    float2 uvDy = ddy(input.uv);
+                #endif
+                #if defined(_BLOCK_CUTAWAY_ON)
+                    clip(input.cutawayDistance);
+                #endif
                 #if defined(_ALPHATEST_ON)
                     #if defined(_BLOCK_VARIATION_ON)
-                        float2 uvDx = ddx(input.uv);
-                        float2 uvDy = ddy(input.uv);
                         float2 sampleUV;
                         float sampleLayer;
                         half jitterScale;
@@ -591,6 +626,7 @@ Shader "reromanlee/BlockyMesher/Blocks"
             #pragma multi_compile_local _ _ALPHATEST_ON
             #pragma multi_compile_local _ _BLOCK_VARIATION_ON
             #pragma multi_compile_local _ _BLOCK_TINT_ON
+            #pragma multi_compile_local _ _BLOCK_CUTAWAY_ON
             #include "UnityCG.cginc"
 
             UNITY_DECLARE_TEX2DARRAY(_Textures);
@@ -610,6 +646,7 @@ Shader "reromanlee/BlockyMesher/Blocks"
             float4 _TintGradients_TexelSize;
             float4 _RegistryWorldSeed;
             float4 _SectionOrigin;
+            float4 _BlockyCutawayParams;
 
             // Set globally from C# via BlockLighting and BlockSurface so lighting/seed changes never rebuild meshes.
             half4 _BlockySkyColor;
@@ -699,6 +736,9 @@ Shader "reromanlee/BlockyMesher/Blocks"
                     float3 blockPos : TEXCOORD4;
                     nointerpolation float4 styleA : TEXCOORD5;
                     nointerpolation float4 styleB : TEXCOORD6;
+                #endif
+                #if defined(_BLOCK_CUTAWAY_ON)
+                    float cutawayDistance : TEXCOORD7;
                 #endif
             };
 
@@ -943,6 +983,11 @@ Shader "reromanlee/BlockyMesher/Blocks"
                         output.styleB = 0.0;
                     }
                 #endif
+                #if defined(_BLOCK_CUTAWAY_ON)
+                    output.cutawayDistance = _BlockyCutawayParams.w > 0.5
+                        ? (_BlockyCutawayParams.x - (positionOS.y - FaceNormal(faceIndex).y * 0.001))
+                        : 1.0;
+                #endif
                 return output;
             }
 
@@ -951,6 +996,11 @@ Shader "reromanlee/BlockyMesher/Blocks"
                 #if defined(_BLOCK_VARIATION_ON)
                     float2 uvDx = ddx(input.uv);
                     float2 uvDy = ddy(input.uv);
+                #endif
+                #if defined(_BLOCK_CUTAWAY_ON)
+                    clip(input.cutawayDistance);
+                #endif
+                #if defined(_BLOCK_VARIATION_ON)
                     float2 sampleUV;
                     float sampleLayer;
                     half jitterScale;

@@ -11,5 +11,8 @@ namespace reromanlee.BlockyMesher.Contracts
 
         /// <summary>Alpha-blended geometry rendered last without depth write, such as water or stained glass.</summary>
         Transparent = 2,
+
+        /// <summary>Meshless grid occupancy: emits zero section faces while preserving lighting, collision, raycast, and storage.</summary>
+        None = 3,
     }
 }

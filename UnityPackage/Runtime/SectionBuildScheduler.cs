@@ -63,6 +63,7 @@ namespace reromanlee.BlockyMesher
         private float3 _heapFocus = new float3(float.MaxValue);
         private float _idleSinceSeconds = -1f;
         private bool _useLocalSectionOrigin;
+        private float? _cutawayLocalY;
         private bool _isDisposed;
 
         public BuildSettings Settings;
@@ -118,6 +119,19 @@ namespace reromanlee.BlockyMesher
             foreach (SectionPresenter target in _objects.Values)
             {
                 target.SetUseLocalSectionOrigin(useLocalSectionOrigin);
+            }
+        }
+
+        public void SetCutawayLocalY(float? cutawayLocalY)
+        {
+            if (_cutawayLocalY == cutawayLocalY)
+            {
+                return;
+            }
+            _cutawayLocalY = cutawayLocalY;
+            foreach (SectionPresenter target in _objects.Values)
+            {
+                target.SetCutawayLocalY(cutawayLocalY);
             }
         }
 
@@ -535,8 +549,9 @@ namespace reromanlee.BlockyMesher
         {
             using ProfilerMarker.AutoScope scope = PresentMarker.Auto();
             bool hasGeometry = build.VertexCount > 0;
-            bool hasBoxes = build.Colliders == ColliderMode.Boxes && build.Boxes.Length > 0;
-            if (!_storage.TryGetColumn(sectionPosition.xz, out _) || (!hasGeometry && !hasBoxes))
+            bool hasColliders = (build.Colliders == ColliderMode.Boxes && build.Boxes.Length > 0)
+                || (build.Colliders == ColliderMode.Mesh && build.CollisionVertexCount > 0);
+            if (!_storage.TryGetColumn(sectionPosition.xz, out _) || (!hasGeometry && !hasColliders))
             {
                 build.Cancel();
                 Release(sectionPosition);
@@ -546,16 +561,23 @@ namespace reromanlee.BlockyMesher
             if (!_objects.TryGetValue(sectionPosition, out SectionPresenter target))
             {
                 target = _freeObjects.Count > 0 ? _freeObjects.Pop() : new SectionPresenter(_parent);
-                target.Show(sectionPosition, _useLocalSectionOrigin);
+                target.Show(sectionPosition, _useLocalSectionOrigin, _cutawayLocalY);
                 _objects.Add(sectionPosition, target);
             }
 
-            Mesh writableMesh = target.AcquireWritableMesh();
-            if (writableMesh != null)
+            if (hasGeometry)
             {
-                build.Apply(writableMesh);
-                writableMesh.UploadMeshData(true);
-                target.SetMaterials(_registry.GetMaterials(build.PassMask));
+                Mesh writableMesh = target.AcquireWritableMesh();
+                if (writableMesh != null)
+                {
+                    build.Apply(writableMesh);
+                    writableMesh.UploadMeshData(true);
+                    target.SetMaterials(_registry.GetMaterials(build.PassMask));
+                }
+            }
+            else
+            {
+                target.ClearVisualMesh();
             }
 
             target.ApplyColliders(build);
@@ -598,7 +620,7 @@ namespace reromanlee.BlockyMesher
             BlockDescriptor descriptor = _table[section.UniformId];
             if (!descriptor.HasFlag(BlockFlags.IsVisible))
             {
-                return false;
+                return Colliders != ColliderMode.None && descriptor.HasFlag(BlockFlags.IsCollidable);
             }
             if (descriptor.HasFlag(BlockFlags.IsOpaque))
             {
