@@ -7,7 +7,7 @@ Scope `C` delivers zero-runtime-cost ahead-of-time `.asset` mesh baking and dire
 1. GUID-safe ahead-of-time baking (`VoxelMeshBaker`): updates existing `Mesh` `.asset` files in place via `EditorUtility.CopySerialized` while keeping `isReadable = true` in Editor so prefab links stay intact and `com.reromanlee.meshoutline` bakes smoothed-normal stencil outlines ahead of time (`0` runtime outline bake overhead).
 2. External round-trip and interactive sculpting (`VoxelSliceStripCodec` and `VoxelSculptorWindow`): imports/exports lossless horizontal Y-slice `.png` strips (`(SizeX * SizeY) x SizeZ`) for Aseprite/MagicaVoxel workflows and provides an interactive `PreviewRenderUtility` 3D voxel viewport inside Unity Editor with full `Undo` support.
 
-- [ ] C1. Build VoxelMeshBaker and PNG slice-strip import and export (Depends on: B1 | Tier: Middle | Effort: Medium | Est: 30m)
+- [x] C1. Build VoxelMeshBaker and PNG slice-strip import and export (Depends on: B1 | Tier: Middle | Effort: Medium | Est: 30m)
   - Context: Enables zero-runtime-extrusion `Mesh` `.asset` baking compatible with ahead-of-time `MeshOutline` caches plus lossless `.png` slice exchange.
   - Scope & Entry: `Scope: UnityPackage/Editor/`, `Entry: UnityPackage/Editor/VoxelMeshBaker.cs` (new), `UnityPackage/Editor/VoxelSliceStripCodec.cs` (new)
   - Action: Implement `VoxelMeshBaker` (`Assets/Create/BlockyMesher/Bake 3D Voxel Prop Mesh` updating existing `Mesh` `.asset` GUIDs in place via `EditorUtility.CopySerialized`) and `VoxelSliceStripCodec` (bidirectional conversion between `VoxelModelAsset` and horizontal Y-slice `Texture2D`/`.png` strips with deterministic `<= 255`-color palette indexing and overflow error reporting).
