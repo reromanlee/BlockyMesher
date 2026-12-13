@@ -123,7 +123,20 @@ namespace reromanlee.BlockyMesher.Props
             }
             ValidateDimensions(sizeX, sizeY, sizeZ, voxels.Length);
 
-            ExecuteIntoMesh(voxels, sizeX, sizeY, sizeZ, palette, destinationMesh, settings);
+            int volume = sizeX * sizeY * sizeZ;
+            EnsureVoxelCapacity(volume);
+            NativeArray<byte>.Copy(voxels, 0, _voxelScratch, 0, volume);
+
+            Span<Color32> paletteSpan = _paletteScratch.AsSpan();
+            paletteSpan.Clear();
+            int copyPaletteCount = Mathf.Min(palette.Length, VoxelModelAsset.MaxPaletteLength);
+            if (copyPaletteCount > 0)
+            {
+                NativeArray<Color32>.Copy(palette, 0, _paletteScratch, 0, copyPaletteCount);
+            }
+            paletteSpan[0] = default;
+
+            ExecuteIntoMesh(_voxelScratch, sizeX, sizeY, sizeZ, _paletteScratch, destinationMesh, settings);
         }
 
         public void Dispose()

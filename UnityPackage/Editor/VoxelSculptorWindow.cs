@@ -59,6 +59,7 @@ namespace reromanlee.BlockyMesher.Editor
         private float _orbitDistance = 2.6f;
         private Vector3 _orbitPivot = new Vector3(0f, 0.5f, 0f);
         private Vector2 _sidebarScroll;
+        private readonly GUIContent _slotColorLabel = new GUIContent();
 
         private bool _isDraggingBoxFill;
         private Vector3Int _boxFillStartCell;
@@ -660,8 +661,9 @@ namespace reromanlee.BlockyMesher.Editor
             EditorGUILayout.LabelField($"Palette ({solidCount} / {VoxelModelAsset.MaxSolidColorCount})", EditorStyles.boldLabel);
 
             Color currentColor = palette[activePaletteIndex];
+            _slotColorLabel.text = $"Slot #{activePaletteIndex}";
             EditorGUI.BeginChangeCheck();
-            Color editedColor = EditorGUILayout.ColorField($"Slot #{activePaletteIndex}", currentColor, true, false, false);
+            Color editedColor = EditorGUILayout.ColorField(_slotColorLabel, currentColor, true, false, false);
             if (EditorGUI.EndChangeCheck())
             {
                 RecordModelUndo("Edit Voxel Palette Color");
